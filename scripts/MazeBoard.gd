@@ -133,6 +133,11 @@ var occupancy := {}                   # Vector2i -> ArrowPath (arrows still in t
 var arrows: Array[ArrowPath] = []     # arrows still in the maze
 var history: Array[Dictionary] = []   # one entry per tap, newest last (for Undo)
 var mirrors := {}                     # Vector2i -> 0 "/" or 1 "\\"
+var deep := false                     # a "think ahead" level: hints come from the deep planner (BrainBots)
+var traps_fell := 0                   # Crush Brain: trap crushes taken at once (blocker still there)
+var traps_dodged := 0                 # Crush Brain: traps sprung the smart way (blocker cleared first)
+var best_chain := 0                   # longest chain this level
+var _traps: Array = []                # deep levels: [A, B, D, E] arrows of each unsprung trap
 var balloons := {}                    # Vector2i -> layers left (game logic)
 var targets := {}                     # Vector2i beside the shape -> true once hit
 var _balloon_view := {}               # layers as drawn (pops show a moment after the logic)
@@ -325,6 +330,11 @@ func build(data: Dictionary) -> void:
 	bonus_out = 0
 	crushed = 0
 	magnet = bool(data.get("magnet", false))
+	deep = bool(data.get("deep", false))
+	traps_fell = 0
+	traps_dodged = 0
+	best_chain = 0
+	_traps = []
 	var golden: Array = data.get("golden", [])
 	var timers: Dictionary = data.get("timers", {})
 	var flips: Array = data.get("flips", [])
@@ -344,12 +354,34 @@ func build(data: Dictionary) -> void:
 		arrow.link_id = int(link_of.get(i, -1))
 		arrow.flip = flips.has(i)
 		arrow.prism = prisms.has(i)
+		arrow.set_meta("idx", i)  # its index in data.arrows (Crush Brain traps)
 		# Intro ripples outward from the middle of the board.
 		var dist := (Vector2(arrow.head()) * CELL).distance_to(center) / CELL
 		arrow.play_intro(0.05 + dist / maxf(cols, rows) * 0.9)
 		i += 1
 	_update_aimers()
+	if deep:
+		var by_idx := {}
+		for a in arrows:
+			by_idx[int(a.get_meta("idx", -1))] = a
+		for t: Array in data.get("traps", []):
+			if by_idx.has(t[0]) and by_idx.has(t[1]) and by_idx.has(t[2]) and by_idx.has(t[3]):
+				_traps.append([by_idx[t[0]], by_idx[t[1]], by_idx[t[2]], by_idx[t[3]]])
 	queue_redraw()
+
+
+## Crush Brain: the player taps the first arrow of a trap. With the blocker D still in place
+## the crush comes at once (fell for it); with D gone and B, E waiting, it is the long chain.
+func _watch_trap(arrow: ArrowPath) -> void:
+	for k in range(_traps.size() - 1, -1, -1):
+		var t: Array = _traps[k]
+		if t[0] != arrow:
+			continue
+		if arrows.has(t[2]):
+			traps_fell += 1
+		elif arrows.has(t[1]) and arrows.has(t[3]):
+			traps_dodged += 1
+		_traps.remove_at(k)
 
 
 const SILHOUETTE_TINT := Color(0.66, 0.58, 0.98, 0.3)
@@ -511,6 +543,11 @@ func removed_of(color: int) -> int:
 func hint_arrow() -> ArrowPath:
 	# A ticking timer comes first: the timer arrow itself, or an arrow clearing its way.
 	var urgent := _timer_way()
+	if deep and urgent.is_empty():
+		# Deep level: the biggest crush now can be the wrong move, so ask the deep planner.
+		var planned := _deep_hint()
+		if planned:
+			return planned
 	var free: ArrowPath = null
 	var shooter: ArrowPath = null  # no free arrow: one that can smash a crate / crack ice
 	var crusher: ArrowPath = null  # crushing is the goal: a same-colour crush is the best hint
@@ -548,6 +585,36 @@ func hint_arrow() -> ArrowPath:
 	if not frees.is_empty():
 		return _best_opener(frees)
 	return shooter if shooter else free
+
+
+## Deep levels: the first tap of the best line the deep planner finds from the board as
+## it is now (BrainBots.deep_search). Null when it finds nothing to tap.
+func _deep_hint() -> ArrowPath:
+	var cells_list: Array = []
+	var colors: Array = []
+	var prisms: Array = []
+	var live: Array[ArrowPath] = []
+	for a in arrows:
+		if a.busy:
+			continue
+		var i := live.size()
+		live.append(a)
+		cells_list.append(a.cells.duplicate())
+		if a.golden:
+			colors.append(LevelGenerator.GOLD)
+		elif a.ice > 0 or a.link_id >= 0:
+			colors.append(1000 + i)  # never crushes (frozen / linked)
+		else:
+			colors.append(a.color_index)
+		if a.prism:
+			prisms.append(i)
+	if live.is_empty():
+		return null
+	var ctx := BrainBots.pack(cells_list, colors, cols, rows, mirrors, prisms)
+	var line: Array = BrainBots.deep_search(ctx, BrainBots.deep_width(live.size()), 7).line
+	if line.is_empty():
+		return null
+	return live[int(line[0])]
 
 
 ## Of the free arrows, the one whose leaving lets another arrow crush (its lane then runs
@@ -1149,6 +1216,8 @@ func _on_arrow_tapped(arrow: ArrowPath) -> void:
 	if not input_enabled or arrow.busy or _resolving:
 		return
 	clear_hint()
+	if not _traps.is_empty() and not power_armed:
+		_watch_trap(arrow)
 	if arrow.ice > 0 and not power_armed:
 		# Frozen: it can't move. A little shiver, no heart and no move lost.
 		arrow.flash_blocked(0.0)
@@ -2135,6 +2204,7 @@ func _settle() -> void:
 	_resolving = false
 	_creep()
 	history.append(_entry)
+	best_chain = maxi(best_chain, _chain)
 	var reward: ArrowPath.Special = ArrowPath.Special.NONE
 	if _chain >= 7:
 		reward = ArrowPath.Special.RAINBOW

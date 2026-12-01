@@ -558,7 +558,9 @@ func start_level(n: int) -> void:
 	else:
 		var pre := _take_pregen(level)
 		if pre.is_empty():
-			data = LevelGenerator.generate(level, GameData.lock_difficulty(level), GameData.play_style(),
+			pre = GameData.take_prebuilt(level)  # started on the home screen / map
+		if pre.is_empty():
+			data = LevelGenerator.generate(level, GameData.lock_difficulty(level), GameData.style_for(level),
 				LevelGenerator.features_for(level))
 		else:
 			data = pre
@@ -590,6 +592,11 @@ func start_level(n: int) -> void:
 		tip_label.text = ZOOM_TIP_TEXT
 		tip_label.visible = true
 	_setup_goal(data, tier)  # shows the goal banner on moves / clock levels
+	if bool(data.get("deep", false)) and _daily < 0 and not tip_label.visible:
+		# Deep level (Brain Engine): the biggest crush first loses here.
+		tip_label.text = "Brain level: think ahead! Clearing a blocker first can make a bigger chain."
+		tip_label.add_theme_color_override("font_color", BOTH_COLOR)
+		tip_label.visible = true
 	_moves_start = moves_left if has_moves else 0
 	_time_start = time_left if has_clock else 0.0
 	_setup_help(resuming)
@@ -628,7 +635,7 @@ func _pregenerate(n: int) -> void:
 		return
 	_join_pregen()
 	var d := GameData.lock_difficulty(n)
-	var style := GameData.play_style()
+	var style := GameData.style_for(n)
 	var feats: Variant = LevelGenerator.features_for(n)
 	_pregen_level = n
 	_pregen_diff = d
@@ -1458,6 +1465,9 @@ func _record_result(won: bool) -> Dictionary:
 		"seconds": (Time.get_ticks_msec() - started_msec) / 1000.0,
 		"cleared": 1.0 - float(maze.arrows.size()) / maxf(1.0, total_arrows),
 		"daily": _daily >= 0,
+		# Crush Brain
+		"tier": _tier, "deep": maze.deep, "fell": maze.traps_fell, "dodged": maze.traps_dodged,
+		"chain": maze.best_chain,
 	})
 	if not won:
 		_pregenerate(level)  # the (gentler) retry is built while the fail card is up
@@ -1810,6 +1820,10 @@ func _arrows_chip_shown() -> bool:
 func _crush_goal_for(data: Dictionary) -> int:
 	if _is_tutorial_level:
 		return 2  # the one crush pair the lesson shows
+	if data.has("crush_goal"):
+		# Brain Engine: set from how the bots played this board (LevelGenerator / BrainBots).
+		var stuck := _daily < 0 and GameData.needs_help(level)
+		return int(data.crush_goal_help if stuck else data.crush_goal)
 	var most := int(data.get("crush_max", -1))
 	if most < 0:  # a board made before the crush goal existed
 		most = LevelGenerator.estimate_crushes(data.arrows, data.colors, data.cols, data.rows,
@@ -2953,7 +2967,12 @@ func _setup_goal(data: Dictionary, tier: int) -> void:
 	var both := has_moves and has_clock
 	_tier = tier
 	_fail = ""
-	if has_moves:
+	if has_moves and int(data.get("moves", 0)) > 0:
+		# Brain Engine: the planner bot's line + spare moves by difficulty (LevelGenerator).
+		moves_left = int(data.moves)
+		if _daily < 0 and GameData.needs_help(level):
+			moves_left += 2  # stuck here: a little more room (help only)
+	elif has_moves:
 		var need := LevelGenerator.estimate_taps(data.arrows, data.colors, data.cols, data.rows, data.get("mirrors", {}),
 			data.get("prisms", []))
 		need += int(data.get("hits", 0))  # taps spent smashing crates / cracking ice
@@ -2965,7 +2984,14 @@ func _setup_goal(data: Dictionary, tier: int) -> void:
 		for i: int in data.get("ice", {}):
 			need += int(data.ice[i])
 		moves_left = need + _move_slack(need) + (2 if both else 0)
-	if has_clock:
+	if has_clock and float(data.get("clock", 0.0)) > 0.0:
+		# Brain Engine: seconds from the taps this level needs (LevelGenerator.clock_for).
+		time_left = float(data.clock)
+		if _daily < 0 and GameData.needs_help(level):
+			time_left += 10.0  # stuck here: a little more time (help only)
+		_clock_delay = 1.5
+		_update_clock()
+	elif has_clock:
 		# Seconds per arrow: 3.0 on the first levels down to 1.4 from level 40 on.
 		var per_arrow := lerpf(3.0, 1.4, clampf((level - 1) / 39.0, 0.0, 1.0)) * (1.25 if both else 1.0)
 		if GameData.level_spike(level) > 0.0:

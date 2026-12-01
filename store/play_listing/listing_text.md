@@ -1,71 +1,83 @@
-# Arrow Crush – Play Store listing text (ASO version, for the production release)
+# Arrow Crush – Play Store listing (ASO v2, 2026-11-21, for the production launch)
 
-Paste into Play Console > Grow users > Store presence > Main store listing.
-Character counts are checked against Play's limits.
+Paste into Play Console > Grow users > Store presence > Store listings > Edit default listing.
+Market check (Nov 2026): the category leader is Easybrain "Arrow Puzzle - Tap Away Game";
+most rivals are named "Arrow(s) Escape", "Arrow Away", "Tap Away", "Arrows Out", "Tap Escape".
+Play has no keyword field: it reads the title, short and full description. No "free", "#1",
+"best" or keyword lists (Play metadata policy). Main phrase "arrow puzzle" goes in the title;
+"tap away" / "escape" go in the short description; the long tail lives in the full description.
 
-## 1) App name (max 30)
+## 1) App name (30/30)
 Arrow Crush: Arrow Puzzle Game
 
 ## 2) Short description (max 80)
-Arrow puzzle with a twist: tap arrows, crush colours, set off chain reactions!
+Tap away arrows, escape the maze and crush same colours in chain reactions!
 
 ## 3) Full description (max 4000)
 
-Arrow Crush is the arrow puzzle game with a crunchy twist. Tap an arrow and it flies off the board. Hit an arrow of the same colour and both get CRUSHED! Line up same-colour arrows, set off chain reactions and watch one smart tap clear half the board.
+Arrow Crush is an arrow puzzle game with a crunchy twist. Tap an arrow and it flies off the board. Hit an arrow of the same colour and BOTH get crushed! Line up colours, set off chain reactions and clear the whole maze with one smart tap.
 
-If you love tap puzzle games, arrows escape puzzles and brain teasers, this is the arrow puzzle that does something new: arrows don't just leave the board, they smash into each other.
+Love tap away puzzles and arrow escape games? Arrow Crush keeps the simple "tap to escape" idea you know and adds colour crushing, special arrows, combos and a new twist every few levels.
 
 HOW TO PLAY
-• Tap an arrow: it flies off the way it points if nothing is in its path.
+• Tap an arrow: it flies out the way it points if the path is clear.
 • Hit an arrow of the same colour and both are crushed.
 • Bump into a different colour and you lose a heart.
-• Reach the crush goal, then a school of flying fish carries off the arrows that are left.
+• Reach the crush goal and a school of flying fish carries the last arrows away.
 • Keep all 3 hearts to win 3 stars.
 
-500 ARROW PUZZLE LEVELS IN 25 WORLDS
-Travel from Sunny Meadow and Bubble Bay through the wavy Snake Jungle, Coral Reef, Cookie Castle, Moon Base and many more, all the way to Rainbow Summit. Every level has its own board shape and no two boards are the same. Relaxing levels, hard levels and super hard levels take turns, so there is always a fresh logic puzzle to solve.
+500 LEVELS IN 25 WORLDS
+Travel from Sunny Meadow, Bubble Bay and the wavy Snake Jungle to Coral Reef, Cookie Castle, Moon Base and all the way to Rainbow Summit. Every arrow maze has its own board shape, and relaxing, hard and super hard levels take turns, so the puzzle never gets stale.
 
 SPECIAL ARROWS & COMBOS
 Clear several arrows with one tap to earn a special arrow:
-• Drill smashes through every arrow in its path.
-• Bomb blows up the area around it.
-• Laser clears a whole row and column.
-• Rainbow removes every arrow of one colour.
+• Super Drill smashes through every arrow in its path.
+• Mega Bomb blows up the area around it.
+• Cross Laser clears a whole row and column.
+• Color Wipe removes every arrow of one colour.
 Fly two special arrows into each other for a mega combo!
 
 NEW TWISTS EVERY FEW LEVELS
-Pop balloons, break wooden crates, crack frozen ice, bounce arrows off mirrors, hit targets, fly golden arrows out, untangle linked arrows, time the flip arrows and chase the coin arrows. Each new piece gets a few levels of its own before it mixes in with the rest.
+Pop balloons, break wooden crates, crack frozen ice, bounce arrows off mirrors, hit targets, fly golden arrows out, catch coin arrows, untangle linked arrows, time the flip arrows, chain-crush whole lines, carry a chain on with prism arrows, steer long snake arrows, unwind giant coiled arrows and open up packed boards. Every new piece gets a few gentle levels of its own before it mixes in with the rest.
 
 DAILY CHALLENGE
-One new arrow maze every day, the same for everyone. Finish it for bonus coins, keep your daily streak alive and collect streak rewards.
+A new arrow maze every day. Finish it for bonus coins, keep your daily streak alive and collect streak rewards.
 
 STUCK? WE'VE GOT YOU
-Undo a move, ask for a hint or use a booster. Hints and boosters come free with a short video whenever you choose to watch one, never forced. If a level is giving you trouble, the game quietly makes the next try a little kinder.
+Undo a move, ask for a hint or use a booster. Hints and boosters come with a short video only when you choose to watch one, never forced. If a level keeps beating you, the next try quietly gets a little kinder.
 
-PLAY YOUR WAY
+PLAY ANYWHERE
 • Offline puzzle game: no Wi-Fi or internet needed to play the levels.
 • No account and no sign-up.
 • Your progress is saved on your phone.
-• Colourful graphics and satisfying crush effects.
 • Short levels, perfect for a quick brain break.
-• Free to play.
+• Colourful graphics and satisfying crush effects.
 
-Tap, crush, chain! If you enjoy arrow games, tap away puzzles, colour match games, logic puzzles and brain games, Arrow Crush is made for you. Download it free and see how far you can go!
+If you enjoy arrow puzzles, tap away games, arrows escape mazes, colour match puzzles, logic puzzles and brain teasers, Arrow Crush is made for you. Tap, crush, chain! How far can you go?
 
 Questions or ideas? Write to us at contact@anantoriginals.com. We read every message.
 
-Arrow Crush is free to play and contains ads. Optional reward videos give extra hints, boosters and more.
+Arrow Crush contains ads. Optional reward videos give extra hints and boosters.
 
 ## 4) Release notes – "What's new" (max 500)
+<en-US>
 Welcome to Arrow Crush!
 • 500 arrow puzzle levels across 25 worlds
-• Drill, Bomb, Laser and Rainbow special arrows
+• Super Drill, Mega Bomb, Cross Laser and Color Wipe special arrows
 • A new Daily Challenge every day
 • Rate and share the game from Options
 • Fixed a rare crash when closing the game with the Back key on some phones
+</en-US>
 
-## 5) Tags (pick up to 5)
-Puzzle, Logic, Brain games, Casual, Offline
+## 5) Category and tags
+App or game: Game · Category: Puzzle
+Tags (up to 5): Puzzle, Logic, Brain games, Casual, Offline
+
+## 6) Keywords this listing targets (for reference only - never paste as a list)
+Primary:   arrow puzzle, arrow puzzle game, tap away, arrows escape, arrow escape
+Secondary: tap away puzzle, tap escape, arrow maze, arrows game, escape puzzle
+Long tail: colour match puzzle, chain reaction puzzle, logic puzzle, brain teaser,
+           offline puzzle game, brain break
 
 ---
 

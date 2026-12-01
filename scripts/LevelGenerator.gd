@@ -304,6 +304,11 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 		min_len = 2
 		max_len = mini(max_len, 6)
 		wind *= 0.5
+	if d >= 0.5 and plan != "giant":
+		# Hard / Super Hard: shorter arrows, so many more of them - a big, tangled puzzle
+		# instead of a few long snakes (down to 6 cells at the top).
+		max_len = mini(max_len, roundi(lerpf(float(max_len), 6.0, clampf((d - 0.5) * 2.5, 0.0, 1.0))))
+		min_len = mini(min_len, 2)
 	var len_range := Vector2i(min_len, maxi(min_len + 1, max_len))
 	var candidates := roundi(lerpf(2.0, 8.0, d))
 	if harden_pre > 0.0:
@@ -312,6 +317,8 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 		candidates = maxi(candidates, 4)  # more tries, so a well-filled board can be picked
 	if plan != "normal":
 		candidates = maxi(candidates, 8 if plan == "giant" else 5)  # BoardCritic picks the best fit
+	if plan == "giant" and d < 0.5:
+		candidates = 16  # easy giant levels: more tries to find one where the huge arrow must wait
 
 	# What the chosen maze should feel like.
 	var target_free := lerpf(6.0, 1.0, d)                                   # free arrows at start
@@ -375,6 +382,10 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 	# Maze hardening: from about level 25 the arrows are turned (same cells, other end
 	# as the head) until the board is a real labyrinth - see _harden.
 	var harden := hardening_for(level, d)
+	if plan == "giant" and level >= 20:
+		# Giant levels sit on the easy breathers now, but the huge arrow must still wait for
+		# the arrows around it: a light labyrinth pass makes sure (the goal stays easy).
+		harden = maxf(harden, 0.35)
 	if harden > 0.0:
 		var hrng := RandomNumberGenerator.new()
 		hrng.seed = level * 6007 + roundi(d * 20.0) * 17 + 5
@@ -383,6 +394,8 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 		best.free_at_start = hs.free_at_start
 		best.depth = hs.depth
 
+	if plan == "giant":
+		_lock_giants(best.arrows, cols, rows, best.mirrors)
 	# Balloons and targets never change which arrows can leave, so they go in last.
 	var rng2 := RandomNumberGenerator.new()
 	rng2.seed = level * 4241 + 77
@@ -408,23 +421,199 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 		var stats := _analyse(arrows, cols, rows, mirrors)
 		best.free_at_start = stats.free_at_start
 		best.depth = stats.depth
-	var colors := _assign_colors(arrows, cols, rows, d, level, mirrors, harden)
-	for i: int in golden:
-		colors[i] = GOLD  # its own colour: nothing ever crushes a golden arrow
-	# Chain touches: planted same-colour lines and prism arrows. Arrows with a job of
-	# their own (golden, bonus, linked, flip, frozen) are left alone.
-	var busy := ice.duplicate()
+	# Arrows with a job of their own (golden, bonus, linked, flip, frozen) keep their colour.
+	var busy0 := ice.duplicate()
 	for i: int in flips:
-		busy[i] = true
+		busy0[i] = true
 	for i: int in golden:
-		busy[i] = true
+		busy0[i] = true
 	for i: int in timers:
-		busy[i] = true
+		busy0[i] = true
 	for pair: Array in links:
 		for i: int in pair:
-			busy[i] = true
+			busy0[i] = true
+	# Brain Engine: colour the board, let the bots play it, and set the crush goal and
+	# move limit from what they did (BrainBots). If the tapper still wins too often even
+	# at the planner's best, try another colouring and keep the one where order matters most.
+	var kind := goal_for(level)
+	var has_moves := kind == Goal.MOVES or kind == Goal.BOTH
+	# Taps the bots do not make: smashing crates / cracking ice on the way (hits) and ice
+	# layers. Easy and Normal levels also get room for the order of play (crate layers,
+	# +2 on "moves + clock"); Hard ones get exactly what is needed.
+	var extra_moves := hits
+	for i: int in ice:
+		extra_moves += int(ice[i])
+	if d < 0.5:
+		var layers := 0
+		for c: Vector2i in crates:
+			layers += int(crates[c])
+		extra_moves += ceili(layers / 3.0) + (2 if kind == Goal.BOTH else 0)
+	var target := BrainBots.target_rate(d)
+	var paint := {}
+	var ev := {}
+	var moves := 0
+	var rate := 2.0
+	# Deep level (Super Hard, or Hard for a strong player - GameData.style_for): the crush-first
+	# player must lose too. Traps are planted and the deep planner (beam search) must find
+	# a line with more crushes than the best crush-first game.
+	var want_deep: bool = d >= 0.75 or (d >= 0.5 and bool(style.get("deep", false)))
+	var deep := {}
+	var deep_gain := 0
+	var tried: Array = []  # [paint, evaluation] of every colouring the deep pass played
+	var width := BrainBots.deep_width(arrows.size())
+	if want_deep:
+		for variant in DEEP_VARIANTS:
+			# Traps: about one per 8 arrows, more for a strong planner (Crush Brain), fewer for a weak one.
+			var planning: float = style.get("planning", 0.5)
+			var p := _paint(arrows, cols, rows, d, level, mirrors, harden, features, golden, busy0, rng2.seed,
+				variant, maxi(2, roundi(arrows.size() / 8.0 * lerpf(0.6, 1.5, planning))))
+			var cc := _crush_colors(p.colors, links, ice)
+			var e := BrainBots.evaluate(arrows, cc, cols, rows, mirrors, p.prisms, level * 9173 + variant)
+			tried.append([p, e])
+			var line := BrainBots.deep_search(BrainBots.pack(arrows, cc, cols, rows, mirrors, p.prisms),
+				width, level * 31 + variant)
+			var gain: int = int(line.crushed) - int(e.top[0])  # vs the best of all crush-first games
+			if line.crushed >= 2 and gain > deep_gain:
+				deep_gain = gain
+				deep = line
+				paint = p
+				ev = e
+			if deep_gain >= 1:
+				break
+	if deep_gain > 0:
+		# Goal: what the deep planner reaches on a second, differently seeded search too (not
+		# one lucky line), but always above the best crush-first game. Moves: the taps of a
+		# line that reaches it, plus one spare (more on a "moves + clock" level).
+		var cc2 := _crush_colors(paint.colors, links, ice)
+		var again := BrainBots.deep_search(BrainBots.pack(arrows, cc2, cols, rows, mirrors, paint.prisms),
+			width, level * 53 + 7)
+		var goal_deep := maxi(int(ev.top[0]) + 1, mini(int(deep.crushed), int(again.crushed)))
+		var taps: int = deep.taps
+		if int(again.crushed) >= goal_deep and (int(deep.crushed) < goal_deep or int(again.taps) < taps):
+			taps = again.taps
+		moves = taps + 1 + extra_moves if has_moves else 1 << 30
+		ev.best = [goal_deep, taps]
+	else:
+		want_deep = false
+		# No deep line on this board: the normal Brain Engine pass. Colourings the deep pass
+		# already played are reused, so nothing is played twice.
+		for variant in BRAIN_VARIANTS:
+			var p: Dictionary
+			var e: Dictionary
+			if variant < tried.size():
+				p = tried[variant][0]
+				e = tried[variant][1]
+			else:
+				p = _paint(arrows, cols, rows, d, level, mirrors, harden, features, golden, busy0, rng2.seed, variant)
+				e = BrainBots.evaluate(arrows, _crush_colors(p.colors, links, ice), cols, rows, mirrors, p.prisms,
+					level * 9173 + variant)
+			var m: int = e.best[1] + BrainBots.move_slack(e.best[1], d) + extra_moves if has_moves else 1 << 30
+			var r := BrainBots.tapper_rate(e, e.best[0], m)  # the hardest this colouring can be
+			if paint.is_empty() or r < rate - 0.05:
+				paint = p
+				ev = e
+				moves = m
+				rate = r
+			if rate <= target:
+				break
+	var colors: Array = paint.colors
+	var prisms: Array = paint.prisms
+	var jackpots: Array = paint.jackpots
+	var order: Dictionary = paint.order
+	var most: int = ev.best[0]
+	var floor_goal := maxi(2, floori(most * 0.4))
+	var crush_goal := most if want_deep else BrainBots.goal_for_rate(ev, moves, target, floor_goal)
+	# A player who is stuck here gets a goal the tapper reaches far more often (help only).
+	var help_goal := mini(crush_goal, BrainBots.goal_for_rate(ev, moves, minf(0.9, target + 0.35), floor_goal))
+	if want_deep:
+		# Stuck on a deep level: a goal the crush-first player reaches (help only).
+		help_goal = clampi(int(ev.top[0]), mini(2, crush_goal), crush_goal - 1)
+	if most < 2:
+		crush_goal = 0
+		help_goal = 0
+
+	return {
+		"cols": cols, "rows": rows, "mask": mask, "shape": shape, "plan": plan,
+		"tier": tier_for_difficulty(d), "difficulty": d,
+		"arrows": arrows, "colors": colors, "free_at_start": best.free_at_start, "depth": best.depth,
+		"mirrors": mirrors, "balloons": balloons, "targets": targets,
+		"crates": crates, "ice": ice, "color_order": order, "hits": hits,
+		"golden": golden, "timers": timers, "links": links, "flips": flips,
+		"harden": harden, "jackpots": jackpots, "prisms": prisms, "wind": wind,
+		# Creep: light on the first levels (one cell, one wave), a longer ripple on hard mazes.
+		# Deep levels are a pure puzzle: nothing moves or crushes on its own (no creep, no magnet).
+		"creep": 0 if want_deep else int(features.get("creep", 0)),
+		"creep_waves": 1 if level < 8 else clampi(1 + roundi(d * 4.0), 1, 5),
+		# Magnet: an arrow facing a fresh gap slides over to a same-colour arrow and crushes it.
+		"magnet": level >= 2 and not want_deep,
+		"deep": want_deep,
+		# Deep levels: the planted traps [A, B, D, E] (Crush Brain counts dodged / fallen ones).
+		"traps": paint.get("traps", []) if want_deep else [],
+		# Picture levels: the picture itself, drawn as a soft silhouette behind the board.
+		"picture": {"bits": recipe.bitmap, "bw": recipe.bw, "bh": recipe.bh, "fit": recipe.fit} \
+			if recipe.has("bitmap") else {},
+		# Brain Engine (BrainBots): crushes on the planner's best line, the goal set from the
+		# bots' play, an easier goal for a stuck player, the move limit (0 = no limit) and how
+		# often a non-thinking tapper still wins (for the audit).
+		"crush_max": most, "crush_goal": crush_goal, "crush_goal_help": help_goal,
+		"moves": moves if has_moves else 0,
+		# Clock (seconds) from the taps the level really needs, not from its arrow count.
+		"clock": clock_for(ev.best[1] + extra_moves, d, want_deep, kind == Goal.BOTH),
+		"brain": {"target": target, "tapper": BrainBots.tapper_rate(ev, crush_goal, moves), "best": ev.best},
+	}
+
+
+## Seconds on the clock for a level that needs `taps` taps: from about 5 s a tap on the
+## easiest levels to 1.9 s on the hardest, plus a little thinking time on deep levels and
+## a small cushion when moves are counted too.
+static func clock_for(taps: int, d: float, deep: bool, both: bool) -> float:
+	const PTS := [[0.0, 5.0], [0.25, 4.0], [0.5, 2.7], [0.75, 2.1], [1.0, 1.9]]
+	var per := 1.9
+	for k in range(1, PTS.size()):
+		if d <= PTS[k][0]:
+			per = lerpf(PTS[k - 1][1], PTS[k][1], (d - PTS[k - 1][0]) / (PTS[k][0] - PTS[k - 1][0]))
+			break
+	if deep:
+		per += 0.4
+	if both:
+		per *= 1.1
+	return snappedf(6.0 + maxi(taps, 4) * per, 5.0)
+
+
+## Giant levels: a huge arrow (20+ cells) that could fly out on the first tap is no
+## puzzle. Each such arrow is turned around (other end as the head) when that makes it wait
+## for other arrows and the maze stays solvable.
+static func _lock_giants(arrows: Array, cols: int, rows: int, mirrors: Dictionary) -> void:
+	var rounds := _rounds(arrows, cols, rows, mirrors)
+	for i in arrows.size():
+		if arrows[i].size() < 20 or rounds[i] != 0:
+			continue
+		var before: Array = arrows[i]
+		var turned := before.duplicate()
+		turned.reverse()
+		arrows[i] = turned
+		if _solvable(arrows, cols, rows, mirrors) and _rounds(arrows, cols, rows, mirrors)[i] > 0:
+			rounds = _rounds(arrows, cols, rows, mirrors)
+		else:
+			arrows[i] = before
+
+
+## Colourings tried per level by the Brain Engine (stops early once one is brainy enough),
+## and by its deep pass (each of those also runs the slower deep planner).
+const BRAIN_VARIANTS := 4
+const DEEP_VARIANTS := 3
+
+
+## Colours, prisms, jackpot lines and colour order for one colouring of the board.
+## `variant` 0 is the classic colouring; higher ones use other seeds and more crush pairs.
+static func _paint(arrows: Array, cols: int, rows: int, d: float, level: int, mirrors: Dictionary, harden: float,
+		features: Dictionary, golden: Array, busy0: Dictionary, seed: int, variant: int, traps: int = 0) -> Dictionary:
+	var colors := _assign_colors(arrows, cols, rows, d, level, mirrors, harden, variant)
+	for i: int in golden:
+		colors[i] = GOLD  # its own colour: nothing ever crushes a golden arrow
+	var busy := busy0.duplicate()
 	var crng := RandomNumberGenerator.new()
-	crng.seed = level * 3301 + 41
+	crng.seed = level * 3301 + 41 + variant * 977
 	# Prisms first (they need an arrow on each side), then the jackpot lines around them.
 	var prisms := _plant_prisms(arrows, colors, int(features.get("prisms", 0)), busy, mirrors, cols, rows, crng)
 	var first := _first_hits(arrows, cols, rows, mirrors)
@@ -439,44 +628,95 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 	for chain: Array in jackpots:
 		for i: int in chain:
 			busy[i] = true
+	var planted_traps: Array = []
+	if traps > 0:
+		var trng := RandomNumberGenerator.new()
+		trng.seed = level * 5153 + variant * 61
+		planted_traps = _plant_traps(arrows, colors, traps, busy, mirrors, cols, rows, trng)
 	var order := {}
 	if features.get("color_order", false):
-		order = _color_order(colors, arrows, mirrors, cols, rows, rng2, busy)
+		var orng := RandomNumberGenerator.new()
+		orng.seed = seed + variant * 31
+		order = _color_order(colors, arrows, mirrors, cols, rows, orng, busy)
+	return {"colors": colors, "prisms": prisms, "jackpots": jackpots, "order": order, "traps": planted_traps}
 
-	return {
-		"cols": cols, "rows": rows, "mask": mask, "shape": shape, "plan": plan,
-		"tier": tier_for_difficulty(d), "difficulty": d,
-		"arrows": arrows, "colors": colors, "free_at_start": best.free_at_start, "depth": best.depth,
-		"mirrors": mirrors, "balloons": balloons, "targets": targets,
-		"crates": crates, "ice": ice, "color_order": order, "hits": hits,
-		"golden": golden, "timers": timers, "links": links, "flips": flips,
-		"harden": harden, "jackpots": jackpots, "prisms": prisms, "wind": wind,
-		# Creep: light on the first levels (one cell, one wave), a longer ripple on hard mazes.
-		"creep": int(features.get("creep", 0)),
-		"creep_waves": 1 if level < 8 else clampi(1 + roundi(d * 4.0), 1, 5),
-		# Magnet: an arrow facing a fresh gap slides over to a same-colour arrow and crushes it.
-		"magnet": level >= 2,
-		# Picture levels: the picture itself, drawn as a soft silhouette behind the board.
-		"picture": {"bits": recipe.bitmap, "bw": recipe.bw, "bh": recipe.bh, "fit": recipe.fit} \
-			if recipe.has("bitmap") else {},
-		# Crushes a careful player can make (the level's crush goal is a share of this).
-		"crush_max": estimate_crushes(arrows, _crush_colors(colors, links, ice), cols, rows, mirrors, prisms),
-	}
+
+## Deep-level traps: arrow A points into B (same colour - a crush on offer right now),
+## and B's lane runs into D (another colour, free to fly out) and then E (B's colour).
+## Crush A->B at once and you get 2; fly D out first and A sets off A->B->E for 3.
+## The crush-first player falls for it; a player who looks one move ahead does not.
+static func _plant_traps(arrows: Array, colors: Array, n: int, busy: Dictionary, mirrors: Dictionary,
+		cols: int, rows: int, rng: RandomNumberGenerator) -> Array:
+	var planted: Array = []
+	var palette := _palette_of(colors)
+	if palette.size() < 2:
+		return planted
+	var owner := {}
+	for i in arrows.size():
+		for c: Vector2i in arrows[i]:
+			owner[c] = i
+	# The first two other arrows in each arrow's lane (empty list = a free arrow).
+	var ahead: Array = []
+	for i in arrows.size():
+		var a: Array = arrows[i]
+		var seen: Array[int] = []
+		for c: Vector2i in trace(a[-1], a[-1] - a[-2], mirrors, cols, rows).cells:
+			if owner.has(c):
+				var o: int = owner[c]
+				if o == i:
+					seen.append(-2)  # its own body: never gets past
+					break
+				if not seen.has(o):
+					seen.append(o)
+					if seen.size() == 2:
+						break
+		ahead.append(seen)
+	var order: Array = range(arrows.size())
+	_shuffle(order, rng)
+	var used := {}
+	for a: int in order:
+		if planted.size() >= n:
+			break
+		if ahead[a].is_empty() or ahead[a][0] < 0:
+			continue
+		var b: int = ahead[a][0]
+		if ahead[b].size() < 2 or ahead[b][0] < 0 or ahead[b][1] < 0:
+			continue
+		var dd: int = ahead[b][0]
+		var e: int = ahead[b][1]
+		if not ahead[dd].is_empty():
+			continue  # D must be free to fly out
+		var trap := [a, b, dd, e]
+		var ok := a != e and a != dd
+		for i: int in trap:
+			if busy.has(i) or used.has(i) or colors[i] == GOLD:
+				ok = false
+		if not ok:
+			continue
+		var c: int = colors[b]
+		colors[a] = c
+		colors[e] = c
+		if colors[dd] == c:
+			colors[dd] = palette[(palette.find(c) + 1 + rng.randi_range(0, palette.size() - 2)) % palette.size()]
+		for i: int in trap:
+			used[i] = true
+		planted.append(trap)
+	return planted
 
 
 # --- Maze hardening -------------------------------------------------------------------------
 
-## How hard the labyrinth pass pushes (0..1). Nothing before level 20, then it ramps
-## in over levels 20-35, scaled by the level's difficulty (spikes push harder).
+## How hard the labyrinth pass pushes (0..1). Nothing before level 11, then it ramps
+## in over levels 11-18, scaled by the level's difficulty (spikes push harder).
 ## How packed the board is past level 100: 0 up to level 100, rising to 1 at level 500.
 static func density_for(level: int) -> float:
 	return clampf((level - 100) / 400.0, 0.0, 1.0)
 
 
 static func hardening_for(level: int, d: float) -> float:
-	var ramp := clampf((level - 20) / 15.0, 0.0, 1.0)
+	var ramp := clampf((level - 10) / 8.0, 0.0, 1.0)
 	if level > 100:
-		ramp = 0.6  # the long wavy snakes are the twist; a softer labyrinth on top
+		ramp = 0.6 if d < 0.5 else 1.0  # breathers keep the softer labyrinth; hard beats get all of it
 	return clampf((d - 0.4) / 0.45, 0.0, 1.0) * ramp
 
 
@@ -1241,7 +1481,7 @@ static func _pick_targets(arrows: Array, mirrors: Dictionary, mask: Dictionary, 
 ## quarter - you have to spot them among 100 arrows, and guessing usually costs a heart.
 ## Labyrinth boards (`harden`): up to 6 colours and crushes are rare, hidden finds.
 static func _assign_colors(arrows: Array, cols: int, rows: int, d: float, level: int, mirrors: Dictionary = {},
-		harden: float = 0.0) -> Array[int]:
+		harden: float = 0.0, variant: int = 0) -> Array[int]:
 	var n_colors := 3 if d < 0.4 else 4
 	# Crushing is the goal of every level, so plenty of arrows get a same-colour arrow
 	# right in their way (a crush pair).
@@ -1253,8 +1493,10 @@ static func _assign_colors(arrows: Array, cols: int, rows: int, d: float, level:
 		n_colors += roundi(2.0 * harden)
 		force_chance = lerpf(force_chance, 0.14, harden)
 		avoid_chance = lerpf(avoid_chance, 1.0, harden)
+	# Brain Engine retries: more crush pairs, so the order they are taken in matters more.
+	force_chance = minf(0.6, force_chance + 0.07 * variant)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = level * 7717 + 3
+	rng.seed = level * 7717 + 3 + variant * 104729
 
 	var owner := {}
 	for i in arrows.size():

@@ -47,6 +47,7 @@ func _ready() -> void:
 	GameData.daily_day = -1  # back to normal levels
 	GameData.set_music_pitch(1.02)
 	_current = clampi(GameData.unlocked_level, 1, GameData.MAX_LEVELS)
+	GameData.prebuild.call_deferred(_current)  # the next level builds while the map is up
 	var seen := GameData.map_seen_level
 	var hop_from := seen if seen >= 1 and seen < _current else 0
 	GameData.map_seen_level = _current

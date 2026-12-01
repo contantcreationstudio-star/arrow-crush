@@ -123,6 +123,9 @@ func show_page(page: String, remember: bool = true) -> void:
 			_page_privacy_rights()
 		"privacy_prefs":
 			_page_privacy_prefs()
+		"brain":
+			_title.text = "Crush Brain"
+			BrainDashboard.build(_content)
 		_:
 			_page_main()
 	_guard_scroll.call_deferred()
@@ -136,6 +139,7 @@ func _guard_scroll() -> void:
 
 func _page_main() -> void:
 	_title.text = "Options"
+	_card([_row("opt_brain", Color("#7c3aed"), "Crush Brain", show_page.bind("brain"))])
 	_card([_row("opt_settings", Color("#3b82f6"), "Settings", show_page.bind("settings"))])
 	_card([
 		_row("opt_help", Color("#22c55e"), "How to Play", show_page.bind("help")),

@@ -1,18 +1,19 @@
 class_name LevelDirector
 extends RefCounted
 ## Decides what kind of board each level is, on top of GameData's Easy/Normal/Hard rhythm:
-##   giant  - every 10th level from 10: one or more huge spiral arrows (ArrowPatterns).
-##            Every other one (30, 50, 70 ...) the whole board is a giant arrow, too.
-##   dense  - every 5th level (15, 25, 35 ...): a packed board with no gaps.
+##   giant  - level 10, then x5 levels (15, 25, 35 ...): one or more huge spiral arrows
+##            (ArrowPatterns); on 35, 55, 75 ... the whole board is a giant arrow, too.
+##            Huge arrows eat the board, leaving few arrows, so they are a "wow" on the
+##            easy breathers (odd levels), never the hard beats.
+##   dense  - x6 and x0 levels (16, 20, 26, 30 ...): a packed board with no gaps - lots of
+##            arrows, so the Hard / Super Hard beats are big puzzles.
 ##   normal - the rest, built as before.
-## The 10th levels are the Hard / Super Hard beats and the 5th the Hard ones, so the big
-## boards land where the player expects a challenge.
 
 
 static func plan_for(level: int) -> String:
-	if level >= 10 and level % 10 == 0:
+	if level == 10 or (level >= 15 and level % 10 == 5):
 		return "giant"
-	if level >= 15 and level % 10 == 5:
+	if level >= 16 and (level % 10 == 6 or level % 10 == 0):
 		return "dense"
 	return "normal"
 

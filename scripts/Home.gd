@@ -55,6 +55,7 @@ func _ready() -> void:
 	GameData.open_daily_tab = false
 	GameData.daily_day = -1
 	GameData.refresh_quiver()
+	GameData.prebuild.call_deferred(_current_level())  # the next level builds while Home is up
 
 	var sky := HomeSky.new()
 	sky.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -731,6 +732,10 @@ func _build_me(root: Control) -> void:
 		str(clampi(GameData.unlocked_level - 1, 0, GameData.MAX_LEVELS)), "Levels cleared"))
 	grid.add_child(_stat_tile("flame", Color.WHITE, Color("#ffedd5"), str(GameData.streak), "Streak · best %d" % GameData.streak_best))
 	grid.add_child(_stat_tile("coin", Color.WHITE, Color("#fef3c7"), str(GameData.coins), "Coins"))
+
+	list.add_child(_section("YOUR CRUSH BRAIN"))
+	list.add_child(_me_card([_me_row("opt_brain", VIOLET, "Crush Brain  ·  Lv. %d %s" % [
+		CrushBrain.brain_level(GameData.brain), CrushBrain.rank(GameData.brain).name], "brain")]))
 
 	list.add_child(_section("POWERS"))
 	list.add_child(_me_card([_me_row("bomb", Color("#f59e0b"), "Power Shop", "shop")]))

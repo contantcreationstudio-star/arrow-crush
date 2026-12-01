@@ -5,7 +5,7 @@ const SAVE_PATH := "user://arrow_crush.cfg"
 const MAX_LEVELS := 500
 const MIX_RATE := 22050
 const MAX_POWER := 5
-const DIFFICULTY_VERSION := 5  # bump when the difficulty curve changes
+const DIFFICULTY_VERSION := 7  # bump when the difficulty curve changes
 const MAX_BOOSTER := 9          # per booster kind
 ## Level each power unlocks at. New players start with Undo, Hint and the Drill only;
 ## the others arrive one by one, each with a couple free to try.
@@ -44,7 +44,7 @@ const QUIVER_MAX := 5
 const QUIVER_REFILL_SEC := 1800
 const QUIVER_FREE_UNTIL := 10
 ## Replace these with your real hosted pages before publishing.
-const GAME_VERSION := "1.0.4"
+const GAME_VERSION := "1.0.6"
 
 var unlocked_level := 1     # highest level the player may open (saved)
 var sound_on := true        # saved
@@ -67,6 +67,8 @@ var accuracy := 0.7         # share of taps that were correct (smoothed)
 var levels_played := 0
 var last_performance := 0.5 # 0..1 score of the most recently finished level
 var level_difficulty := {}  # level -> difficulty locked the first time it was played
+var level_deep := {}        # level -> true if it was built as a deep "think ahead" level (locked with it)
+var brain := CrushBrain.fresh()  # Crush Brain: this player's play profile, kept only on this phone
 var level_fails := {}       # level -> losses in a row on it (cleared when it is won)
 var last_played_day := -1   # local day of the last finished level (win or loss)
 var comeback := false       # session only: back after 3+ days away - the next new level is gentler
@@ -158,6 +160,8 @@ func _warm_up_shapes() -> void:
 func _exit_tree() -> void:
 	if _shape_thread.is_started():
 		_shape_thread.wait_to_finish()
+	if _bg_thread != null:
+		_bg_thread.wait_to_finish()  # a level still building in the background
 	if _music:
 		_music.stop()
 		_music.stream = null
@@ -187,6 +191,8 @@ func save_game() -> void:
 	cfg.set_value("player", "levels_played", levels_played)
 	cfg.set_value("player", "last_performance", last_performance)
 	cfg.set_value("player", "level_difficulty", level_difficulty)
+	cfg.set_value("player", "level_deep", level_deep)
+	cfg.set_value("player", "brain", brain)
 	cfg.set_value("player", "difficulty_version", DIFFICULTY_VERSION)
 	cfg.set_value("player", "level_fails", level_fails)
 	cfg.set_value("player", "last_played_day", last_played_day)
@@ -251,8 +257,11 @@ func load_game() -> void:
 	levels_played = int(cfg.get_value("player", "levels_played", 0))
 	last_performance = float(cfg.get_value("player", "last_performance", 0.5))
 	level_difficulty = cfg.get_value("player", "level_difficulty", {})
+	level_deep = cfg.get_value("player", "level_deep", {})
+	brain = cfg.get_value("player", "brain", CrushBrain.fresh())
 	if int(cfg.get_value("player", "difficulty_version", 1)) < DIFFICULTY_VERSION:
 		level_difficulty = {}  # locked under the old curve: rebuild on the new one
+		level_deep = {}
 	level_fails = cfg.get_value("player", "level_fails", {})
 	last_played_day = int(cfg.get_value("player", "last_played_day", -1))
 	comeback = levels_played > 0 and last_played_day >= 0 and local_day() - last_played_day >= 3
@@ -291,32 +300,30 @@ func best_stars(level: int) -> int:
 ## Difficulty range of each tier (LevelGenerator.tier_for_difficulty uses the same cut-offs).
 const TIER_BANDS: Array[Vector2] = [Vector2(0.05, 0.24), Vector2(0.25, 0.49), Vector2(0.5, 0.74), Vector2(0.75, 0.98)]
 
-## The rhythm of every 10 levels, like match-3 games: a breather (Easy) after each hard
-## beat, Normal in between, Hard on every 5th level and Super Hard on every 10th.
-##   x1 Easy, x2-x4 Normal, x5 Hard, x6 Easy, x7-x9 Normal, x0 Super Hard.
-## Levels 1-10 are all Easy except 5 and 10 (Normal); up to 30 the 10th is only Hard;
-## after 200 the 9th turns Hard too. 0 Easy, 1 Normal, 2 Hard, 3 Super Hard.
+## The rhythm after the warm-up (2026-12-01, players found 11-25 far too easy):
+##   Levels 1-10: Easy (5 and 10 Normal) so new players learn the game.
+##   From 11: one Hard, one easy breather, one Hard ... - even levels Hard, odd levels
+##   Easy (Normal after 100). Every 10th level from 30 is Super Hard.
+## 0 Easy, 1 Normal, 2 Hard, 3 Super Hard.
 func level_tier(level: int) -> int:
 	if level <= 10:
 		return 1 if level == 5 or level == 10 else 0
-	var r := level % 10
-	if r == 0:
-		return 3 if level > 30 else 2
-	if r == 5:
-		return 2
-	if r == 1 or r == 6:
-		return 0
-	if r == 9 and level > 200:
-		return 2
-	return 1
+	if level % 2 == 1:
+		return 1 if level > 100 else 0
+	if level % 10 == 0 and level >= 30:
+		return 3
+	return 2
 
 
 ## A level's difficulty: its tier's band, and how far along the 500 levels it is decides
 ## where in the band (so Normal at level 400 is tougher than Normal at level 40, but both
 ## still feel Normal). The player's skill nudges it inside the band.
 func base_difficulty(level: int) -> float:
-	var band: Vector2 = TIER_BANDS[level_tier(level)]
+	var tier := level_tier(level)
+	var band: Vector2 = TIER_BANDS[tier]
 	var p := pow(clampf((level - 1) / 499.0, 0.0, 1.0), 0.6)
+	if tier >= 2:
+		p = lerpf(0.4, 1.0, p)  # a Hard level must make you think from the very first one
 	return lerpf(band.x, band.y, p)
 
 
@@ -356,6 +363,8 @@ func needs_help(level: int) -> bool:
 func lock_difficulty(level: int) -> float:
 	var d := difficulty_for(level)
 	level_difficulty[level] = d
+	if not level_deep.has(level):
+		level_deep[level] = _earns_deep(level)
 	save_game()
 	return d
 
@@ -364,10 +373,79 @@ func play_style() -> Dictionary:
 	return {"pace": pace, "accuracy": accuracy}
 
 
+## Skill a player needs before Hard levels are built as deep "think ahead" puzzles: they
+## win cleanly (lives kept, few hints / undos). Super Hard levels are always deep.
+const DEEP_SKILL := 0.4
+
+
+## Style for building a level: the play style plus `deep` - a "think ahead" level where the
+## crush-first player loses (LevelGenerator / BrainBots). Locked the first time the level is
+## played; a player stuck on it gets the normal build back (help only).
+func style_for(level: int) -> Dictionary:
+	var style := play_style()
+	var deep: bool = level_deep.get(level, _earns_deep(level))
+	style["deep"] = deep and not needs_help(level)
+	style["planning"] = CrushBrain.planning(brain)  # how many traps a deep level gets
+	return style
+
+
+## Crush Brain's Planning meter counts too: a player who dodges traps gets deep Hard levels
+## even without a high skill score; one who keeps falling for them does not.
+func _earns_deep(level: int) -> bool:
+	var tier := level_tier(level)
+	if tier == 3:
+		return true
+	if tier != 2 or levels_played < 5:
+		return false
+	var plan := CrushBrain.planning(brain)
+	return plan >= 0.35 and (skill >= DEEP_SKILL or plan >= 0.65)
+
+
+# --- Background build -------------------------------------------------------------------------
+# Big boards take a moment to build (the Brain Engine plays them first). The home screen and
+# the map start the player's next level here, so it is ready when they tap Play.
+var _bg_thread: Thread = null
+var _bg_level := 0
+var _bg_key := ""
+
+
+func prebuild(level: int) -> void:
+	if _bg_thread != null and not _bg_thread.is_alive():
+		_bg_thread.wait_to_finish()  # an old build nobody took
+		_bg_thread = null
+	if level <= 1 or level > MAX_LEVELS or _bg_thread != null:
+		return
+	var d := lock_difficulty(level)
+	var style := style_for(level)
+	var feats := LevelGenerator.features_for(level)
+	_bg_level = level
+	_bg_key = "%.4f|%s" % [d, style.deep]
+	_bg_thread = Thread.new()
+	_bg_thread.start(func() -> Dictionary: return LevelGenerator.generate(level, d, style, feats), Thread.PRIORITY_LOW)
+
+
+## The level built in the background, or {} if there is none for `level` (or it was built
+## for another difficulty / style than the level would get now).
+func take_prebuilt(level: int) -> Dictionary:
+	if _bg_thread == null or _bg_level != level:
+		return {}  # another level: never wait for it (prebuild joins it later)
+	var data: Dictionary = _bg_thread.wait_to_finish()
+	_bg_thread = null
+	var key := "%.4f|%s" % [difficulty_for(level), style_for(level).deep]
+	if key != _bg_key:
+		return {}
+	return data
+
+
+
 ## Feed in how a level went; updates the behaviour model.
 ## stats: won, lives_left, taps, mistakes, hints, undos, powers, seconds, cleared (0..1)
 ## Returns {delta: skill change, next: difficulty predicted for the next level}.
 func record_result(level: int, stats: Dictionary) -> Dictionary:
+	if not stats.get("daily", false):
+		var s := stats.duplicate()
+		s["retry"] = int(level_fails.get(level, 0)) > 0
+		CrushBrain.record(brain, level, s)
 	var taps := maxi(1, int(stats.taps))
 	var sec_per_tap: float = stats.seconds / taps
 	var speed := clampf((2.5 - sec_per_tap) / 2.0, -1.0, 1.0)   # ~2.5 s per tap is "normal"
@@ -574,6 +652,8 @@ func reset_all_data() -> void:
 	levels_played = 0
 	last_performance = 0.5
 	level_difficulty = {}
+	level_deep = {}
+	brain = CrushBrain.fresh()
 	level_fails = {}
 	last_played_day = -1
 	comeback = false
