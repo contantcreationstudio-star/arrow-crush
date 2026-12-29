@@ -92,7 +92,8 @@ func _build(focus: String) -> void:
 	col.add_child(_note)
 
 	for kind in ORDER:
-		col.add_child(_row(kind, kind == focus))
+		if GameData.booster_unlocked(kind):  # powers still to come stay a surprise
+			col.add_child(_row(kind, kind == focus))
 
 	col.add_child(_gap(4))
 	var watch := Button.new()
@@ -198,21 +199,12 @@ func _row(kind: String, highlight: bool) -> Control:
 	# Coin and price centred together on the gold key.
 	GameSkin.dress(buy, str(GameData.price_of(kind)), GameSkin.COIN_TEX)
 	buy.pressed.connect(_buy.bind(kind, row))
-	if not GameData.booster_unlocked(kind):
-		GameSkin.dress(buy, "Lv %d" % int(GameData.BOOSTER_UNLOCK[kind]))
-		count.text = ""
 	h.add_child(buy)
 	_buys[kind] = buy
 	return row
 
 
 func _buy(kind: String, row: Control) -> void:
-	if not GameData.booster_unlocked(kind):
-		GameData.play_sfx("thud")
-		_note.text = "%s unlocks at level %d - keep going!" % [GameData.BOOSTER_NAMES[kind], int(GameData.BOOSTER_UNLOCK[kind])]
-		_note.add_theme_color_override("font_color", MUTED)
-		_bump(row)
-		return
 	var price := GameData.price_of(kind)
 	if GameData.coins < price:
 		GameData.play_sfx("thud")
@@ -235,11 +227,7 @@ func _buy(kind: String, row: Control) -> void:
 
 func _refresh() -> void:
 	_coin_label.text = str(GameData.coins)
-	for kind in ORDER:
-		if kind != "hint" and not GameData.booster_unlocked(kind):
-			(_counts[kind] as Label).text = ""
-			(_buys[kind] as Button).modulate.a = 0.45
-			continue
+	for kind: String in _counts:
 		(_counts[kind] as Label).text = "x%d" % GameData.booster_count(kind)
 		var price := GameData.price_of(kind)
 		if (_buys[kind] as Button).get_meta("dress_text", "") != str(price):

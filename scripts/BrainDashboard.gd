@@ -7,8 +7,6 @@ extends RefCounted
 
 const VIOLET := Color("#7c3aed")
 const VIOLET_DARK := Color("#4c1d95")
-const TEXT := Color("#1e1b4b")
-const MUTED := Color("#8b8aa8")
 const CARD_LIP := Color("#c4b5fd")
 const WIN := Color("#22c55e")
 const LOSS := Color("#f87171")
@@ -33,7 +31,7 @@ static func build(content: VBoxContainer) -> void:
 	content.add_child(_chart_card(brain))
 	content.add_child(_section("RECORDS"))
 	content.add_child(_records(brain))
-	var note := _label("Your Crush Brain lives only on this phone.\nNothing is ever sent anywhere.", 22, MUTED, 700)
+	var note := _label("Your Crush Brain lives only on this phone.\nNothing is ever sent anywhere.", 22, Look.c("muted"), 700)
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(note)
@@ -111,7 +109,7 @@ static func _advice(brain: Dictionary) -> Control:
 	v.add_theme_constant_override("separation", 6)
 	h.add_child(v)
 	v.add_child(_label("CRUSH BRAIN SAYS", 22, VIOLET, 900))
-	var tip := _label(CrushBrain.advice(brain), 28, TEXT, 700)
+	var tip := _label(CrushBrain.advice(brain), 28, Look.c("text"), 700)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(tip)
 	return card
@@ -132,14 +130,14 @@ static func _meters(brain: Dictionary) -> Control:
 		v.add_child(box)
 		var head := HBoxContainer.new()
 		box.add_child(head)
-		var name := _label(row[1], 32, TEXT, 900)
+		var name := _label(row[1], 32, Look.c("text"), 900)
 		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		head.add_child(name)
 		var word := "-" if fresh else CrushBrain.meter_word(value)
 		head.add_child(_label(word + "   ", 24, row[2], 900))
-		head.add_child(_label("--" if fresh else str(value), 34, TEXT, 900))
+		head.add_child(_label("--" if fresh else str(value), 34, Look.c("text"), 900))
 		box.add_child(_bar(0.0 if fresh else value / 100.0, row[2], Color("#ede9fe"), 22, true))
-		box.add_child(_label(row[3], 21, MUTED, 700))
+		box.add_child(_label(row[3], 21, Look.c("muted"), 700))
 	return card
 
 
@@ -150,7 +148,7 @@ static func _chart_card(brain: Dictionary) -> Control:
 	card.add_child(v)
 	var hist: Array = brain.get("history", [])
 	if hist.is_empty():
-		var empty := _label("Play a level and it shows up here!", 26, MUTED, 800)
+		var empty := _label("Play a level and it shows up here!", 26, Look.c("muted"), 800)
 		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		empty.custom_minimum_size = Vector2(0, 120)
 		empty.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -170,8 +168,8 @@ static func _chart_card(brain: Dictionary) -> Control:
 		dot.custom_minimum_size = Vector2(22, 22)
 		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		legend.add_child(dot)
-		legend.add_child(_label(item[1], 22, MUTED, 800))
-	var note := _label("Taller bar = harder level", 20, MUTED, 700)
+		legend.add_child(_label(item[1], 22, Look.c("muted"), 800))
+	var note := _label("Taller bar = harder level", 20, Look.c("muted"), 700)
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(note)
 	return card
@@ -196,7 +194,7 @@ static func _records(brain: Dictionary) -> Control:
 	for t: Array in tiles:
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var box := _box(Color.WHITE, 28)
+		var box := _box(Look.c("card"), 28)
 		box.border_width_bottom = 8
 		box.border_color = CARD_LIP
 		box.set_content_margin_all(20)
@@ -205,7 +203,7 @@ static func _records(brain: Dictionary) -> Control:
 		v.add_theme_constant_override("separation", -4)
 		card.add_child(v)
 		v.add_child(_label(t[0], 50, t[2], 900))
-		v.add_child(_label(t[1], 22, MUTED, 800))
+		v.add_child(_label(t[1], 22, Look.c("muted"), 800))
 		grid.add_child(card)
 	return grid
 
@@ -243,7 +241,7 @@ class Chart extends Control:
 				var fs := 20
 				var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 				draw_string(font, Vector2(x + w / 2.0 - tw / 2.0, size.y - 4), txt,
-					HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BrainDashboard.MUTED)
+					HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Look.c("muted"))
 
 	func _round(c: Color) -> StyleBoxFlat:
 		var s := StyleBoxFlat.new()
@@ -273,7 +271,7 @@ static func _bar(frac: float, fill: Color, track: Color, height: int, grow: bool
 
 static func _white_card() -> PanelContainer:
 	var card := PanelContainer.new()
-	var box := _box(Color.WHITE, 30)
+	var box := _box(Look.c("card"), 30)
 	box.border_width_bottom = 8
 	box.border_color = CARD_LIP
 	box.set_content_margin_all(28)
@@ -282,7 +280,7 @@ static func _white_card() -> PanelContainer:
 
 
 static func _section(text: String) -> Label:
-	return _label("   " + text, 24, MUTED, 900)
+	return _label("   " + text, 24, Look.c("muted"), 900)
 
 
 static func _box(color: Color, radius: int) -> StyleBoxFlat:

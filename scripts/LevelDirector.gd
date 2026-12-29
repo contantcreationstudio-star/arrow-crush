@@ -11,6 +11,8 @@ extends RefCounted
 
 
 static func plan_for(level: int) -> String:
+	if LevelPlan.has(level):
+		return "dense" if LevelPlan.kind(level) == "boss" else "normal"
 	if level == 10 or (level >= 15 and level % 10 == 5):
 		return "giant"
 	if level >= 16 and (level % 10 == 6 or level % 10 == 0):

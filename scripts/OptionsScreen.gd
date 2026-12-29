@@ -12,14 +12,12 @@ extends CanvasLayer
 signal closed
 signal restart_requested
 
-const BG := Color("#e9edf2")
-const TEXT := Color("#0f172a")
-const MUTED := Color("#64748b")
-const LINK := Color("#2563eb")
 
 var show_restart := false   # adds "Restart Level" to Settings when opened in a level
 
+var _bg: StyleBoxFlat
 var _title: Label
+var _done: Button
 var _back: Button
 var _content: VBoxContainer
 var _scroll: ScrollContainer
@@ -39,9 +37,9 @@ static func open(parent: Node, with_restart: bool = false, page: String = "main"
 func _init() -> void:
 	layer = 50
 	var root := Panel.new()
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = BG
-	root.add_theme_stylebox_override("panel", bg)
+	_bg = StyleBoxFlat.new()
+	_bg.bg_color = Look.c("screen")
+	root.add_theme_stylebox_override("panel", _bg)
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(root)
 
@@ -60,7 +58,7 @@ func _init() -> void:
 	# Top bar: [Back]   Title   [Done]
 	var bar := HBoxContainer.new()
 	col.add_child(bar)
-	_back = _flat_button("‹ Back", LINK)
+	_back = _flat_button("‹ Back", Look.c("link"))
 	_back.custom_minimum_size = Vector2(150, 70)
 	_back.pressed.connect(_go_back)
 	bar.add_child(_back)
@@ -68,13 +66,13 @@ func _init() -> void:
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_title.add_theme_font_size_override("font_size", 40)
-	_title.add_theme_color_override("font_color", TEXT)
+	_title.add_theme_color_override("font_color", Look.c("text"))
 	bar.add_child(_title)
-	var done := _flat_button("Done", LINK)
-	done.custom_minimum_size = Vector2(150, 70)
-	done.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	done.pressed.connect(close)
-	bar.add_child(done)
+	_done = _flat_button("Done", Look.c("link"))
+	_done.custom_minimum_size = Vector2(150, 70)
+	_done.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_done.pressed.connect(close)
+	bar.add_child(_done)
 
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -174,10 +172,210 @@ func _page_settings() -> void:
 				GameData.toggle_vibration()
 			GameData.vibrate(30)),
 	])
+	_section("SCREEN MODE")
+	_content.add_child(_mode_card())
+	_section("ARROW THICKNESS")
+	_content.add_child(_thickness_card())
 	if show_restart:
 		_card([_row("", Color("#f59e0b"), "Restart Level", func() -> void:
 			restart_requested.emit()
 			close())])
+
+
+## One tile per mode: a small board in its colours, its name, and a tick on the one in use.
+func _mode_card() -> Control:
+	var card := _plain_card(22)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	card.add_child(row)
+	for id in Look.ORDER:
+		var look: Dictionary = Look.THEMES[id]
+		var on := id == Look.theme
+		var tile := _flat_button("", Look.c("text"))
+		tile.custom_minimum_size = Vector2(0, 176)
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.focus_mode = Control.FOCUS_NONE
+		tile.draw.connect(_draw_mode_tile.bind(tile, look, on))
+		tile.pressed.connect(_pick_mode.bind(id))
+		row.add_child(tile)
+		var label := _center_label(look.name, 24, Look.c("link") if on else Look.c("body"))
+		label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		label.offset_top = -38
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tile.add_child(label)
+	return card
+
+
+func _draw_mode_tile(tile: Button, look: Dictionary, on: bool) -> void:
+	var r := Rect2(5, 5, tile.size.x - 10, 122)
+	var box := StyleBoxFlat.new()
+	box.bg_color = look.board
+	box.set_corner_radius_all(20)
+	box.set_border_width_all(5 if on else 2)
+	box.border_color = Look.c("link") if on else Look.c("muted").lerp(Look.c("card"), 0.5)
+	box.anti_aliasing = true
+	tile.draw_style_box(box, r)
+	# Two tiny arrows over a few board dots.
+	var mid := r.get_center()
+	for y in [-34.0, 34.0]:
+		for x in 4:
+			tile.draw_circle(mid + Vector2(-33.0 + x * 22.0, y), 2.5, look.dot, true, -1.0, true)
+	for k in 2:
+		var side := 1.0 if k == 0 else -1.0
+		var at := mid + Vector2(0, -13.0 if k == 0 else 13.0)
+		var col: Color = [Color("#f43f5e"), Color("#3b82f6")][k]
+		tile.draw_line(at - Vector2(30.0 * side, 0), at + Vector2(14.0 * side, 0), col, 10.0, true)
+		tile.draw_circle(at - Vector2(30.0 * side, 0), 5.0, col, true, -1.0, true)
+		tile.draw_colored_polygon(PackedVector2Array([at + Vector2(32.0 * side, 0), at + Vector2(12.0 * side, -11), at + Vector2(12.0 * side, 11)]), col)
+	if on:
+		var c := Vector2(r.end.x - 13.0, r.position.y + 13.0)
+		tile.draw_circle(c, 17.0, Look.c("card"), true, -1.0, true)
+		tile.draw_circle(c, 14.0, Color("#22c55e"), true, -1.0, true)
+		tile.draw_polyline(PackedVector2Array([c + Vector2(-6, 0), c + Vector2(-1.5, 5), c + Vector2(6.5, -5)]), Color.WHITE, 3.5, true)
+
+
+## Switches the mode and repaints this page in place (the list stays where it was scrolled).
+func _pick_mode(id: String) -> void:
+	GameData.play_sfx("tap")
+	if id == Look.theme:
+		return
+	GameData.set_look(id)
+	_bg.bg_color = Look.c("screen")
+	_title.add_theme_color_override("font_color", Look.c("text"))
+	for b: Button in [_back, _done]:
+		for state in ["font_color", "font_hover_color", "font_pressed_color"]:
+			b.add_theme_color_override(state, Look.c("link"))
+	var at := _scroll.scroll_vertical
+	show_page("settings", false)
+	await get_tree().process_frame
+	if is_inside_tree():
+		_scroll.scroll_vertical = at
+
+
+## Real arrows on the real board colour, and a slider that makes them thinner or thicker.
+func _thickness_card() -> Control:
+	var card := _plain_card(24)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 18)
+	card.add_child(col)
+	var stage := Panel.new()
+	var box := StyleBoxFlat.new()
+	box.bg_color = Look.c("board")
+	box.set_corner_radius_all(20)
+	box.set_border_width_all(2)
+	box.border_color = Look.c("line")
+	stage.add_theme_stylebox_override("panel", box)
+	stage.custom_minimum_size = Vector2(0, 214)
+	col.add_child(stage)
+	var board := Node2D.new()
+	stage.add_child(board)
+	const CELL := 58.0
+	var samples: Array = [
+		[[0, 0], [1, 0], [2, 0], [2, 1], [3, 1], [4, 1]],
+		[[1, 2], [0, 2], [0, 1], [1, 1]],
+		[[2, 2], [3, 2], [4, 2], [5, 2], [5, 1], [6, 1]],
+		[[6, 0], [5, 0], [4, 0], [3, 0]],
+		[[8, 0], [7, 0], [7, 1], [7, 2], [8, 2]],
+		[[8, 1], [9, 1], [9, 0]],
+	]
+	var arrows: Array[ArrowPath] = []
+	for i in samples.size():
+		var cells: Array[Vector2i] = []
+		for p: Array in samples[i]:
+			cells.append(Vector2i(p[0], p[1]))
+		var a := ArrowPath.new()
+		board.add_child(a)
+		a.setup(cells, CELL, 10, 3, i)
+		arrows.append(a)
+	var fit := func() -> void: board.position = (stage.size - Vector2(10, 3) * CELL) / 2.0
+	stage.resized.connect(fit)
+	var value := _center_label("", 28, Look.c("body"))
+	var slider := ThickSlider.new()
+	var show_value := func() -> void:
+		var steps := roundi((Look.body / Look.BODY_DEFAULT - 1.0) * 100.0)
+		value.text = "Normal" if steps == 0 else ("%d%% thicker" % steps if steps > 0 else "%d%% thinner" % -steps)
+	slider.moved.connect(func() -> void:
+		show_value.call()
+		for a in arrows:
+			a.restyle())
+	slider.released.connect(func() -> void: GameData.set_arrow_body(Look.body))
+	show_value.call()
+	col.add_child(slider)
+	col.add_child(value)
+	return card
+
+
+## Drag bar for the arrow thickness: a wedge that grows from thin to thick, a notch at the
+## normal size (the knob snaps to it) and hard ends at the limits in Look.
+class ThickSlider extends Control:
+	signal moved
+	signal released
+	const PAD := 34.0
+	var _held := false
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(0, 76)
+
+	func _gui_input(e: InputEvent) -> void:
+		# Touches also arrive as mouse events, so the mouse ones are enough; every event is
+		# kept here so the page doesn't scroll under the finger.
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+			_held = e.pressed
+			if e.pressed:
+				_go(e.position.x)
+			else:
+				GameData.play_sfx("tap")
+				released.emit()
+			accept_event()
+		elif e is InputEventMouseMotion and _held:
+			_go(e.position.x)
+			accept_event()
+		elif e is InputEventScreenTouch or e is InputEventScreenDrag:
+			accept_event()
+
+	func _go(x: float) -> void:
+		var k := clampf((x - PAD) / maxf(size.x - PAD * 2.0, 1.0), 0.0, 1.0)
+		var normal := inverse_lerp(Look.BODY_MIN, Look.BODY_MAX, Look.BODY_DEFAULT)
+		if absf(k - normal) < 0.035:
+			k = normal
+		Look.set_body(lerpf(Look.BODY_MIN, Look.BODY_MAX, k))
+		queue_redraw()
+		moved.emit()
+
+	func _wedge(to: float, color: Color) -> void:
+		var y := size.y / 2.0
+		var x0 := PAD
+		var x1 := lerpf(PAD, size.x - PAD, to)
+		var h0 := 4.0
+		var h1 := lerpf(4.0, 15.0, to)
+		draw_circle(Vector2(x0, y), h0, color, true, -1.0, true)
+		draw_circle(Vector2(x1, y), h1, color, true, -1.0, true)
+		if x1 > x0 + 1.0:
+			draw_colored_polygon(PackedVector2Array([Vector2(x0, y - h0), Vector2(x1, y - h1), Vector2(x1, y + h1), Vector2(x0, y + h0)]), color)
+
+	func _draw() -> void:
+		var k := inverse_lerp(Look.BODY_MIN, Look.BODY_MAX, Look.body)
+		var y := size.y / 2.0
+		_wedge(1.0, Look.c("line"))
+		_wedge(k, Color("#22c55e"))
+		var normal := lerpf(PAD, size.x - PAD, inverse_lerp(Look.BODY_MIN, Look.BODY_MAX, Look.BODY_DEFAULT))
+		draw_line(Vector2(normal, y - 24), Vector2(normal, y + 24), Look.c("muted"), 3.0, true)
+		var knob := Vector2(lerpf(PAD, size.x - PAD, k), y)
+		draw_circle(knob + Vector2(0, 4), 28.0, Color(0, 0, 0, 0.22), true, -1.0, true)
+		draw_circle(knob, 28.0, Color("#15803d"), true, -1.0, true)
+		draw_circle(knob, 24.0, Color.WHITE, true, -1.0, true)
+
+
+## An empty rounded card with `pad` px inside.
+func _plain_card(pad: int) -> PanelContainer:
+	var card := PanelContainer.new()
+	var box := StyleBoxFlat.new()
+	box.bg_color = Look.c("card")
+	box.set_corner_radius_all(26)
+	box.set_content_margin_all(pad)
+	card.add_theme_stylebox_override("panel", box)
+	return card
 
 
 ## Rules, helpers and rewards, one card per topic.
@@ -186,18 +384,18 @@ func _page_help() -> void:
 	_text_card("[b]The goal: CRUSH![/b]\nCrush at least the number of arrows shown by the burst in the goal card. Once every goal is done, flying fish carry off the arrows that are left. Tap an arrow and it flies off the way it points. If the first arrow in its way has the [b]same colour[/b], both get [b]crushed[/b]. Balloons, targets and other pieces in the goal card must be done too.\n\nFlying out is fine for making room, but only crushes add to the crush count.")
 	_text_card("[b]Crush chains[/b]\nA [b]different colour[/b] in the way means a bump and you lose a heart.\n\nA crushed arrow passes the hit on to the next same-colour arrow in its path - line them up for big domino chains! And when arrows slide into a gap, a same colour just ahead gets pulled in and crushed too ([b]MAGNET![/b]).")
 	_text_card("[b]Special arrows[/b]\nClear several arrows with one tap to earn a special arrow:\n"
-		+ "• 3 arrows - [b]Drill[/b]: smashes through its whole path\n"
-		+ "• 4 arrows - [b]Bomb[/b]: blows up a 3×3 area\n"
-		+ "• 5 arrows - [b]Laser[/b]: clears its row and column\n"
-		+ "• 7 arrows - [b]Rainbow[/b]: clears every arrow of one colour\n\n"
+		+ "[img=44]res://icons/fx/pw_smash.png[/img] 3 arrows - [b]Drill[/b]: smashes through its whole path\n"
+		+ "[img=44]res://icons/fx/pw_bomb.png[/img] 4 arrows - [b]Bomb[/b]: blows up a 3×3 area\n"
+		+ "[img=44]res://icons/fx/pw_laser.png[/img] 5 arrows - [b]Laser[/b]: clears its row and column\n"
+		+ "[img=44]res://icons/fx/pw_rainbow.png[/img] 7 arrows - [b]Rainbow[/b]: clears every arrow of one colour\n\n"
 		+ "Fly a special arrow into another one for a mega combo. Two Rainbows wipe the whole board!")
 	_text_card("[b]Hearts & stars[/b]\nYou have 3 hearts per level. The hearts you still have at the end are your stars (up to 3). Out of hearts? Watch a short video for one more heart, or try the level again.")
 	_text_card("[b]Helpers[/b]\n"
-		+ "• [b]Hint[/b] - watch a short video for 1 hint. Shows a safe arrow and its lane.\n"
+		+ "• [b]Hint[/b] - shows a safe arrow and its lane. 1 hint for coins (the price doubles each time, and resets at midnight) or for a short video.\n"
 		+ "• [b]Undo[/b] - 2 per level. Takes back your last tap.\n"
 		+ "• [b]Power[/b] - tap Power, then any arrow: it smashes straight through. Earn one with 15 correct taps in a row (once per level), from daily rewards, or by watching a short video (you can hold up to 5).\n\n"
 		+ "Run out? Watch a short video to get more.")
-	_text_card("[b]Daily Challenge & streak[/b]\nA new maze every day - the same one for every player. Win at least one level a day to grow your streak and collect free hints and power. Missed a day? A video can save your streak.")
+	_text_card("[b]Daily Challenge & streak[/b]\nA new maze every day - the same one for every player. Win at least one level a day to grow your streak and collect coins and power. Missed a day? A video can save your streak.")
 	_text_card("[b]Tips[/b]\n"
 		+ "• Pinch to zoom on big boards, double-tap to fit\n"
 		+ "• Look for the arrow at the end of a chain first\n"
@@ -216,9 +414,9 @@ func _page_about() -> void:
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	head.add_child(logo)
-	head.add_child(_center_label("Arrow Crush", 50, TEXT))
-	head.add_child(_center_label("Version %s" % GameData.GAME_VERSION, 28, MUTED))
-	head.add_child(_center_label("by %s" % LegalText.DEVELOPER, 28, MUTED))
+	head.add_child(_center_label("Arrow Crush", 50, Look.c("text")))
+	head.add_child(_center_label("Version %s" % GameData.GAME_VERSION, 28, Look.c("muted")))
+	head.add_child(_center_label("by %s" % LegalText.DEVELOPER, 28, Look.c("muted")))
 	_content.add_child(head)
 	_text_card("Plan your taps, crush same-colour arrows and set off huge chain reactions. Arrow Crush is a calm-but-crunchy puzzle that starts easy and grows into real brain-burners.")
 	_text_card("[b]What's inside[/b]\n"
@@ -234,8 +432,8 @@ func _page_about() -> void:
 		_row("opt_policy", Color("#0ea5e9"), "Privacy & Legal", LegalText.open_page.bind("legal")),
 		_row("opt_code", Color("#475569"), "Open-source licences", show_page.bind("licenses")),
 	])
-	_content.add_child(_center_label("Made with the Godot Engine", 24, MUTED))
-	_content.add_child(_center_label("© 2026 %s" % LegalText.DEVELOPER, 24, MUTED))
+	_content.add_child(_center_label("Made with the Godot Engine", 24, Look.c("muted")))
+	_content.add_child(_center_label("© 2026 %s" % LegalText.DEVELOPER, 24, Look.c("muted")))
 
 
 ## Everything third-party that ships in the game, with the notice its licence asks for.
@@ -252,7 +450,10 @@ func _page_licenses() -> void:
 		+ "Arrow Crush by its developer with licensed AI audio tools (commercial-use subscription).")
 	_text_card("[b]Sound effects[/b]\nImpact Sounds and Interface Sounds by Kenney (www.kenney.nl), "
 		+ "released under Creative Commons Zero (CC0 1.0) - public domain. Thank you, Kenney!")
-	_text_card("[b]Picture shapes[/b]\nThe level pictures (animals, flowers, home things...) are "
+	_text_card("[b]Level pictures[/b]\nThe pictures the arrows draw were made from Fluent Emoji by "
+		+ "Microsoft (simplified to small blocks), used under the MIT License:\n\n"
+		+ _licence_file("res://data/fluent_emoji_license.txt"))
+	_text_card("[b]Picture shapes[/b]\nOther board shapes are "
 		+ "silhouettes made from these icon sets:\n"
 		+ "• Material Design Icons (Pictogrammers) - Apache License 2.0\n"
 		+ "• Material Symbols (Google) - Apache License 2.0\n"
@@ -342,7 +543,7 @@ func _confirm_delete() -> void:
 		_row("", Color("#ef4444"), "Yes, delete everything", func() -> void:
 			GameData.reset_all_data()
 			get_tree().change_scene_to_file("res://scenes/Welcome.tscn")),
-		_row("", LINK, "Cancel", show_page.bind("privacy_rights")),
+		_row("", Look.c("link"), "Cancel", show_page.bind("privacy_rights")),
 	])
 
 
@@ -352,7 +553,7 @@ func _confirm_delete() -> void:
 func _card(rows: Array) -> void:
 	var card := PanelContainer.new()
 	var box := StyleBoxFlat.new()
-	box.bg_color = Color.WHITE
+	box.bg_color = Look.c("card")
 	box.set_corner_radius_all(26)
 	card.add_theme_stylebox_override("panel", box)
 	var v := VBoxContainer.new()
@@ -361,7 +562,7 @@ func _card(rows: Array) -> void:
 	for i in rows.size():
 		if i > 0:
 			var sep := ColorRect.new()
-			sep.color = Color("#e2e8f0")
+			sep.color = Look.c("line")
 			sep.custom_minimum_size = Vector2(0, 2)
 			v.add_child(sep)
 		v.add_child(rows[i])
@@ -370,7 +571,7 @@ func _card(rows: Array) -> void:
 
 ## One tappable row: [coloured icon]  Title  ›
 func _row(icon: String, color: Color, text: String, action: Callable) -> Button:
-	var b := _flat_button("", TEXT)
+	var b := _flat_button("", Look.c("text"))
 	b.custom_minimum_size = Vector2(0, 108)
 	var h := HBoxContainer.new()
 	h.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -403,7 +604,7 @@ func _row(icon: String, color: Color, text: String, action: Callable) -> Button:
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", 34)
-	label.add_theme_color_override("font_color", color if icon == "" else TEXT)
+	label.add_theme_color_override("font_color", color if icon == "" else Look.c("text"))
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_child(label)
 	var chevron := Label.new()
@@ -433,7 +634,7 @@ func _toggle_row(text: String, value: bool, on_change: Callable) -> Control:
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", 34)
-	label.add_theme_color_override("font_color", TEXT)
+	label.add_theme_color_override("font_color", Look.c("text"))
 	h.add_child(label)
 	# Big pill switch: green "ON" / grey "OFF".
 	var toggle := Button.new()
@@ -442,7 +643,7 @@ func _toggle_row(text: String, value: bool, on_change: Callable) -> Control:
 	toggle.custom_minimum_size = Vector2(130, 64)
 	toggle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var off := StyleBoxFlat.new()
-	off.bg_color = Color("#cbd5e1")
+	off.bg_color = Color("#cbd5e1") if not Look.is_dark() else Color("#565a6b")
 	off.set_corner_radius_all(32)
 	var on := off.duplicate()
 	on.bg_color = Color("#22c55e")
@@ -468,7 +669,7 @@ func _toggle_row(text: String, value: bool, on_change: Callable) -> Control:
 func _text_card(bbcode: String) -> void:
 	var card := PanelContainer.new()
 	var box := StyleBoxFlat.new()
-	box.bg_color = Color.WHITE
+	box.bg_color = Look.c("card")
 	box.set_corner_radius_all(26)
 	box.set_content_margin_all(30)
 	card.add_theme_stylebox_override("panel", box)
@@ -482,7 +683,7 @@ func _section(text: String) -> void:
 	var label := Label.new()
 	label.text = "   " + text
 	label.add_theme_font_size_override("font_size", 24)
-	label.add_theme_color_override("font_color", MUTED)
+	label.add_theme_color_override("font_color", Look.c("muted"))
 	_content.add_child(label)
 
 
@@ -505,7 +706,7 @@ func _add_text(bbcode: String) -> void:
 	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	r.add_theme_font_size_override("normal_font_size", 30)
 	r.add_theme_font_size_override("bold_font_size", 32)
-	r.add_theme_color_override("default_color", Color("#334155"))
+	r.add_theme_color_override("default_color", Look.c("body"))
 	var bold := SystemFont.new()
 	bold.font_names = PackedStringArray(["Nunito", "Roboto", "Segoe UI", "Arial", "sans-serif"])
 	bold.font_weight = 800

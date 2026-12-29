@@ -38,9 +38,14 @@ extends Node2D
 
 signal moved(removed: int)            # a successful tap finished resolving
 signal arrow_blocked(arrow: ArrowPath)
+var last_blocker: ArrowPath            # what the last bumped arrow ran into (may be itself)
+var last_bump := Vector2.ZERO          # where, board-local
+var crush_goal := 0                    # this level's crush goal, for the hint (0 = none)
+var quiet := false                     # no more words over the board (the level is won)
 signal power_blast(smashed: int)      # the ⚡ booster was used
 signal combo_text(text: String, color: Color, at: Vector2)  # board-local position
 signal cleared
+signal explained(kind: String)          # a special fired, two specials met or the magnet pulled (see GameScene.CAPTIONS)
 signal zoomed                         # the player zoomed in (for the tip)
 signal goals_changed                  # a balloon popped or a target was hit (or undone)
 signal special_made(arrow: ArrowPath)  # a 3+ chain turned an arrow into a special arrow
@@ -71,7 +76,6 @@ const FX_SHARDS: Array[Texture2D] = [preload("res://icons/fx/crush_shard_0.png")
 const COMBO_TEX: Array[Texture2D] = [preload("res://icons/fx/combo_crush.png"), preload("res://icons/fx/combo_sweet.png"),
 	preload("res://icons/fx/combo_super.png"), preload("res://icons/fx/combo_amazing.png"),
 	preload("res://icons/fx/combo_incredible.png"), preload("res://icons/fx/combo_storm.png")]
-const DOT_COLOR := Color("#e6ebf1")
 const TRAY_COLOR := Color("#efeaff")
 const TRAY_LIP := Color("#d9cff9")
 const LANE_COLOR := Color("#2563eb")
@@ -164,6 +168,8 @@ var _intro_start := 0.0               # when the dots of this level started popp
 var _fit_rect := Rect2()              # board area this maze is fitted into
 var _revealed := {}                  # cell -> time its picture tile lights up (arrow left it)
 var _picture := 0.0                  # 0..1 - the finished-picture glow at the end of a level
+var _art_paint := {}                 # picture levels: cell -> the picture's own colour there
+var _eyes: Array[Vector3] = []       # and its eyes (LevelArt.eyes)
 var _paint := {}                     # cell -> colour the leaving arrow left there (blended where colours meet)
 var _ribbons: Array = []             # brush strokes, one per arrow gone: {pts, color, at, tail, head}
 var _splashes: Array = []            # colour splashes where arrows crushed: {cell, color, at}
@@ -296,6 +302,20 @@ func build(data: Dictionary) -> void:
 	cols = data.cols
 	rows = data.rows
 	mask = data.mask
+	# Picture levels (LevelArt): the board's own colours, its picture and its eyes. The eyes
+	# sit on cells without arrows, below the arrows that fly past.
+	var art := int(data.get("art", 0))
+	if not LevelArt.has(art):
+		art = 0
+	ArrowPath.use_palette(LevelArt.palette(art) if art > 0 else [])
+	_art_paint = LevelArt.paint(art) if art > 0 else {}
+	_eyes = []
+	if art > 0:
+		_eyes = LevelArt.eyes(art)
+		var eyes := Node2D.new()
+		eyes.draw.connect(func() -> void: LevelArt.draw_eyes(eyes, _eyes, CELL, Vector2.ZERO, Look.is_dark()))
+		eyes.set_meta("eyes", true)
+		add_child(eyes)
 	# The soft picture silhouette behind the board is switched off: the player found it
 	# distracting. The arrows' dots still draw the picture as the level is cleared.
 	_silhouette = null
@@ -377,11 +397,16 @@ func _watch_trap(arrow: ArrowPath) -> void:
 		var t: Array = _traps[k]
 		if t[0] != arrow:
 			continue
-		if arrows.has(t[2]):
+		if _still_here(t[2]):
 			traps_fell += 1
-		elif arrows.has(t[1]) and arrows.has(t[3]):
+		elif _still_here(t[1]) and _still_here(t[3]):
 			traps_dodged += 1
 		_traps.remove_at(k)
+
+
+## `arrow` may already be freed, which a typed parameter or arrows.has() would not accept.
+func _still_here(arrow: Variant) -> bool:
+	return is_instance_valid(arrow) and arrows.has(arrow)
 
 
 const SILHOUETTE_TINT := Color(0.66, 0.58, 0.98, 0.3)
@@ -543,11 +568,15 @@ func removed_of(color: int) -> int:
 func hint_arrow() -> ArrowPath:
 	# A ticking timer comes first: the timer arrow itself, or an arrow clearing its way.
 	var urgent := _timer_way()
-	if deep and urgent.is_empty():
-		# Deep level: the biggest crush now can be the wrong move, so ask the deep planner.
+	if (deep or crushed < crush_goal) and urgent.is_empty():
+		# The biggest crush now can be the wrong move (a hint must never cost the level), so
+		# ask the deep planner while the crush goal is still open.
 		var planned := _deep_hint()
-		if planned:
-			return planned
+		if planned and planned.ice <= 0:
+			# The planner knows nothing of chains: a linked arrow only moves with its partner.
+			var tied := _partner(planned)
+			if tied == null or _free_with(planned, tied) and _free_with(tied, planned):
+				return planned
 	var free: ArrowPath = null
 	var shooter: ArrowPath = null  # no free arrow: one that can smash a crate / crack ice
 	var crusher: ArrowPath = null  # crushing is the goal: a same-colour crush is the best hint
@@ -1292,6 +1321,8 @@ func _on_arrow_tapped(arrow: ArrowPath) -> void:
 		var contact := _center(hit_cell) - Vector2(arrow.lane_dirs()[gap]) * CELL * 0.45
 		_burst(contact, Color.WHITE, hit_time, 7)
 		_later(hit_time, _on_impact.bind(hit_cell))
+		last_blocker = blocker
+		last_bump = _center(hit_cell)
 		arrow_blocked.emit(arrow)
 
 
@@ -1771,6 +1802,8 @@ func _fire(arrow: ArrowPath, kind: ArrowPath.Special, delay: float, tapped: bool
 		booster: bool = false) -> void:
 	var h := arrow.head()
 	var color := arrow.base_color()
+	if tapped and not booster:
+		explained.emit(["", "drill", "bomb", "laser", "rainbow"][kind])
 	match kind:
 		ArrowPath.Special.DRILL:
 			if tapped:
@@ -1839,6 +1872,7 @@ func _combo(a: ArrowPath, b: ArrowPath, gap: int) -> void:
 	var kb := b.special
 	var color := b.base_color()
 	if ka == ArrowPath.Special.RAINBOW and kb == ArrowPath.Special.RAINBOW:
+		explained.emit("board_wipe")
 		_say("BOARD WIPE!!", Color("#7c3aed"), hit, t)
 		for victim in arrows.duplicate():
 			var dv := t + Vector2(victim.head() - hit).length() * 0.04
@@ -1849,16 +1883,20 @@ func _combo(a: ArrowPath, b: ArrowPath, gap: int) -> void:
 	elif ka == ArrowPath.Special.RAINBOW or kb == ArrowPath.Special.RAINBOW:
 		var other := kb if ka == ArrowPath.Special.RAINBOW else ka
 		var target := _most_common_color()
+		explained.emit("color_storm")
 		_say("COLOR STORM!", ArrowPath.ARROW_COLORS[target], hit, t)
 		_color_wipe(target, hit, t)
 		_fire(b, other, t + 0.1, false, null)
 	elif ka == ArrowPath.Special.BOMB and kb == ArrowPath.Special.BOMB:
+		explained.emit("mega_bomb")
 		_say("MEGA BOMB!", color, hit, t)
 		_explode(hit, 2, t, color)
 	elif ka == ArrowPath.Special.BOMB or kb == ArrowPath.Special.BOMB:
+		explained.emit("big_cross")
 		_say("BIG CROSS!", color, hit, t)
 		_laser(hit, [hit.y - 1, hit.y, hit.y + 1], [hit.x - 1, hit.x, hit.x + 1], t, color)
 	else:
+		explained.emit("cross_blast")
 		_say("CROSS BLAST!", color, hit, t)
 		_laser(hit, [hit.y], [hit.x], t, color)
 	_extend(t + 0.5)
@@ -2123,6 +2161,7 @@ func _magnet_pull(a: ArrowPath, lane: Array[Vector2i], delay: float) -> Dictiona
 	_take(a, delay)
 	_crush(a, target, gap, delay)
 	_say("MAGNET!", a.base_color(), lane[gap], delay + 0.15)
+	explained.emit("magnet")
 	return freed
 
 
@@ -2222,7 +2261,7 @@ func _settle() -> void:
 			_entry.upgrades.append({"head": target.head(), "old": target.special})
 			target.set_special(reward)
 			GameData.play_sfx("charge")
-			_say(ArrowPath.SPECIAL_NAMES[reward] + "!", target.base_color(), target.head(), 0.35)
+			_say(ArrowPath.SPECIAL_NAMES[reward] + "!", target.base_color(), target.head(), 1.0)  # after the combo word has gone
 			special_made.emit(target)
 	_after_move()
 	_rescue_obstacles()
@@ -2235,6 +2274,11 @@ func _settle() -> void:
 	if arrows.is_empty() and not _cleared_sent:
 		_cleared_sent = true
 		_later(maxf(0.2, _action_end - _clock + 0.2), cleared.emit)
+
+
+## Arrows removed by the tap that was just resolved.
+func chain_size() -> int:
+	return _chain
 
 
 ## The arrow that becomes the new special: nearest normal arrow to the action,
@@ -2278,7 +2322,9 @@ func _spawn(arrow_cells: Array[Vector2i], color: int = 0, special: ArrowPath.Spe
 
 
 func _say(text: String, color: Color, cell: Vector2i, delay: float) -> void:
-	_later(delay, func() -> void: combo_text.emit(text, color, _center(cell)))
+	_later(delay, func() -> void:
+		if not quiet:
+			combo_text.emit(text, color, _center(cell)))
 
 
 func _later(delay: float, callable: Callable) -> void:
@@ -2387,9 +2433,36 @@ func _crush_burst(pos: Vector2, color: Color, delay: float, size: float = 1.0) -
 			t.tween_callback(sp.queue_free))
 
 
+## The last heart is gone: rings pulse around the spot of the bump and the arrow that was in
+## the way blinks, so the player sees why before the result card covers the board.
+func show_last_bump() -> void:
+	if is_instance_valid(last_blocker):
+		last_blocker.play_hint(3)
+	var ring := Node2D.new()
+	ring.position = last_bump
+	ring.z_index = 39
+	ring.draw.connect(func() -> void:
+		ring.draw_arc(Vector2.ZERO, CELL * 0.95, 0.0, TAU, 40, Color.WHITE, CELL * 0.26, true)
+		ring.draw_arc(Vector2.ZERO, CELL * 0.95, 0.0, TAU, 40, Color("#e11d48"), CELL * 0.15, true))
+	add_child(ring)
+	ring.scale = Vector2.ONE * 2.2
+	ring.modulate.a = 0.0
+	var t := ring.create_tween()
+	t.tween_property(ring, "modulate:a", 1.0, 0.15)
+	t.parallel().tween_property(ring, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	for i in 2:
+		t.tween_property(ring, "scale", Vector2.ONE * 1.18, 0.2).set_trans(Tween.TRANS_SINE)
+		t.tween_property(ring, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_SINE)
+	t.tween_interval(0.5)
+	t.tween_property(ring, "modulate:a", 0.0, 0.25)
+	t.tween_callback(ring.queue_free)
+
+
 ## The combo word from the UI kit (CRUSH! / SWEET! / ... / ARROW STORM!) pops in over the
 ## action at a steady on-screen size, wobbles straight, then floats up and fades.
 func _combo_pop(chain: int) -> void:
+	if quiet:
+		return
 	var tex: Texture2D = COMBO_TEX[clampi(chain - 2, 0, COMBO_TEX.size() - 1)]
 	var screen_w := 340.0 if chain < 7 else 440.0
 	var target := Vector2.ONE * (screen_w / tex.get_width()) / maxf(scale.x, 0.01)
@@ -2403,6 +2476,7 @@ func _combo_pop(chain: int) -> void:
 	s.z_index = 40
 	s.scale = target * 0.2
 	s.rotation = -0.14
+	s.add_to_group("big_word")
 	add_child(s)
 	var t := s.create_tween()
 	t.tween_property(s, "scale", target * 1.15, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -2567,10 +2641,11 @@ func _draw() -> void:
 	_ensure_dots(center_cell)
 	var intro_done := _clock - _intro_start > 1.1
 	var has_ripples := not _ripples.is_empty()
+	var dot_color := Look.c("dot")
 	for i in _dot_cells.size():
 		var pos := _dot_pos[i]
 		var wave := sin(_clock * 2.0 - _dot_phase[i])
-		var base := DOT_COLOR.lerp(_dot_tint[i], 0.1 + 0.05 * (wave + 1.0) / 2.0)
+		var base := dot_color.lerp(_dot_tint[i], 0.1 + 0.05 * (wave + 1.0) / 2.0)
 		var intro := 1.0
 		if not intro_done:
 			intro = _ease_out_back(clampf((_clock - _intro_start - _dot_delay[i]) / 0.35, 0.0, 1.0))
@@ -2699,6 +2774,9 @@ func draw_painting(ci: CanvasItem, off: Vector2, k: float, glow: float, live: bo
 	var pale := lerpf(0.35, 0.0, glow)
 	var alpha := lerpf(0.9, 1.0, glow)
 	var full := Vector2.ONE * CELL * k * BLOCK_SIZE
+	# Picture levels: the dots grow together into the finished picture.
+	var tile := Vector2.ONE * CELL * k * 1.02
+	var merge := 0.0 if _art_paint.is_empty() else smoothstep(0.2, 1.0, glow)
 	for c: Vector2i in _paint:
 		var s := 1.0
 		var a := 1.0
@@ -2718,8 +2796,13 @@ func draw_painting(ci: CanvasItem, off: Vector2, k: float, glow: float, live: bo
 			s = lerpf(0.35, 1.0, _ease_out_back(p))
 			a = clampf(p * 3.0, 0.0, 1.0)
 		var col: Color = _paint[c]
-		var tint := Color(col.r, col.g, col.b).lerp(Color.WHITE, pale)
+		var tint := Color(col.r, col.g, col.b).lerp(Look.c("board"), pale)
 		tint.a = alpha * a
+		if merge > 0.0:
+			var block := tile * merge
+			ci.draw_rect(Rect2(off + _center(c) * k - block / 2.0, block), Color(col.r, col.g, col.b, merge * a))
+			if merge >= 1.0:
+				continue
 		var size := full * s
 		var rect := Rect2(off + _center(c) * k - size / 2.0, size)
 		ci.draw_texture_rect(BLOCK_BASE, rect, false, tint)
@@ -2736,6 +2819,8 @@ func draw_painting(ci: CanvasItem, off: Vector2, k: float, glow: float, live: bo
 		bloom.a = a * 0.45
 		var r := CELL * k * (1.0 + 0.6 * clampf(age / 0.9, 0.0, 1.0))
 		ci.draw_texture_rect(soft, Rect2(off + _center(sp.cell) * k - Vector2(r, r), Vector2(r, r) * 2.0), false, bloom)
+	if not live:
+		LevelArt.draw_eyes(ci, _eyes, CELL * k, off)  # on the board they are always there
 	# 4) Finished: a soft shine sweeps across the painting now and then.
 	if live and glow > 0.0:
 		# The first sweep starts as the painting completes, while it is held in view.
@@ -2756,8 +2841,10 @@ func picture_color(c: Vector2i) -> Color:
 	return _block_color(c)
 
 
-## The level theme's colour at cell `c`: top-left to bottom-right across the board.
+## The picture's own colour at cell `c`, or the level theme's: top-left to bottom-right.
 func _block_color(c: Vector2i) -> Color:
+	if _art_paint.has(c):
+		return _art_paint[c]
 	var g := (float(c.x) / maxi(1, cols - 1) + float(c.y) / maxi(1, rows - 1)) / 2.0
 	return _palette.sample(g) if _palette else Color("#a78bfa")
 
@@ -2778,6 +2865,21 @@ func celebrate_picture() -> void:
 	create_tween().tween_property(self, "_picture", 1.0, 0.9).set_delay(0.25)
 	_picture_done_at = maxf(last + 0.45, _clock + 1.15)
 	_touch_paint(_picture_done_at - _clock + 0.1)
+
+
+## The finished picture for the win card: {cells: {cell: colour}, eyes: [...]}.
+func finished_picture() -> Dictionary:
+	return {"cells": _paint.duplicate(), "eyes": _eyes.duplicate()}
+
+
+## Settings changed the mode or the arrow thickness while this level is open.
+func restyle() -> void:
+	for a in get_children():
+		if a is ArrowPath and not a.is_queued_for_deletion():
+			(a as ArrowPath).restyle()
+		elif a.has_meta("eyes"):
+			(a as Node2D).queue_redraw()
+	_touch_paint(0.0)
 
 
 ## Seconds until the finished painting is fully revealed and at full colour.
@@ -3453,7 +3555,10 @@ func _draw_fx() -> void:
 						Color(Color.WHITE.lerp(color, p), fade), CELL * 0.07 * fade, true)
 			"flash":
 				var amp: float = fx.amp
-				cv.draw_rect(Rect2(Vector2.ZERO, Vector2(cols, rows) * CELL).grow(CELL), Color(fx.color, amp * fade * fade))
+				# Past every screen edge, so no box shows on a coloured board; softer on dark ones.
+				if Look.is_dark():
+					amp *= 0.35
+				cv.draw_rect(Rect2(Vector2.ZERO, Vector2(cols, rows) * CELL).grow(CELL * maxf(cols, rows) * 2.0), Color(fx.color, amp * fade * fade))
 			"bolt":
 				# Grows from the rainbow arrow to its target, colours running along it. It
 				# re-jags 30 times a second (crackle) and throws two short forks, over a soft

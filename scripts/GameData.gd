@@ -11,6 +11,9 @@ const MAX_BOOSTER := 9          # per booster kind
 ## the others arrive one by one, each with a couple free to try.
 const BOOSTER_UNLOCK := {"drill": 5, "bomb": 8, "laser": 15, "rainbow": 25}  # drill: taught on level 5
 const UNLOCK_GIFT := 2
+## The free helpers arrive one by one too, so level 1 is only the board.
+const HINT_UNLOCK := 3
+const UNDO_UNLOCK := 4
 
 # --- Coins and the booster shop ---
 # Boosters: "drill" is the original Super Power (power_charges); the others use `boosters`.
@@ -87,7 +90,7 @@ var streak := 0                 # days in a row with at least one win
 var streak_last_day := -1       # local day number of the last day that counted
 var streak_best := 0
 var streak_freeze_day := -100   # local day a broken streak was last saved with a video
-var bonus_hints := 0            # hint bank (streak rewards), used after a level's free hints
+var bonus_hints := 0            # hint bank (bought or from a video), used after a level's free hints
 var daily_done := {}            # UTC day -> stars of a finished daily challenge
 var daily_unlocked := {}        # UTC day -> true for past days opened with a video
 var daily_day := -1             # session only: daily challenge being played (-1 = levels)
@@ -96,9 +99,10 @@ var map_seen_level := 0         # session only: level the map pin last stood on
 var quit_notice := ""           # session only: shown on Home after a level was abandoned by closing the app
 var rate_state := 0             # rating ask: 0 = not asked yet, 1 = "later" once, 2 = never ask again
 
-## Reward for day 1..7 of each streak week.
+## Reward for day 1..7 of each streak week. Never hints: those pile up and make coins and
+## videos worthless - a hint is bought with coins (price doubles) or earned with a video.
 const STREAK_REWARDS: Array[Dictionary] = [
-	{"hints": 1}, {"power": 1}, {"hints": 2}, {"power": 1}, {"hints": 2}, {"power": 2}, {"hints": 3, "power": 2},
+	{"coins": 20}, {"power": 1}, {"coins": 30}, {"power": 1}, {"coins": 40}, {"power": 2}, {"coins": 60, "power": 2},
 ]
 const MONTHS: Array[String] = ["January", "February", "March", "April", "May", "June", "July",
 	"August", "September", "October", "November", "December"]
@@ -199,6 +203,8 @@ func save_game() -> void:
 	cfg.set_value("settings", "sound_on", sound_on)
 	cfg.set_value("settings", "vibration_on", vibration_on)
 	cfg.set_value("settings", "music_on", music_on)
+	cfg.set_value("settings", "look", Look.theme)
+	cfg.set_value("settings", "arrow_body", Look.body)
 	cfg.set_value("privacy", "terms_accepted", terms_accepted)
 	cfg.set_value("privacy", "personalized_ads", personalized_ads)
 	cfg.set_value("privacy", "analytics_on", analytics_on)
@@ -268,6 +274,8 @@ func load_game() -> void:
 	sound_on =bool(cfg.get_value("settings", "sound_on", true))
 	vibration_on = bool(cfg.get_value("settings", "vibration_on", true))
 	music_on = bool(cfg.get_value("settings", "music_on", true))
+	Look.use(str(cfg.get_value("settings", "look", "light")))
+	Look.set_body(float(cfg.get_value("settings", "arrow_body", Look.BODY_DEFAULT)))
 	terms_accepted = bool(cfg.get_value("privacy", "terms_accepted", false))
 	personalized_ads = bool(cfg.get_value("privacy", "personalized_ads", true))
 	analytics_on = bool(cfg.get_value("privacy", "analytics_on", true))
@@ -603,7 +611,13 @@ func add_booster(kind: String, amount: int) -> bool:
 
 ## True once the player has reached the level this power unlocks at.
 func booster_unlocked(kind: String) -> bool:
-	return unlocked_level >= int(BOOSTER_UNLOCK.get(kind, 1))
+	return unlocked_level >= int(BOOSTER_UNLOCK.get(kind, HINT_UNLOCK if kind == "hint" else 1))
+
+
+## True once a power is on show: unlocked and introduced by its "NEW POWER!" card. Until
+## then the player sees no trace of it (dock, goal card).
+func booster_shown(kind: String) -> bool:
+	return booster_unlocked(kind) and (kind == "drill" or kind == "hint" or boosters_seen.has(kind))
 
 
 ## Powers that are unlocked but not introduced yet (the Drill is taught by the tutorial).
@@ -660,6 +674,8 @@ func reset_all_data() -> void:
 	sound_on = true
 	vibration_on = true
 	music_on = true
+	Look.use("light")
+	Look.set_body(Look.BODY_DEFAULT)
 	if _music:
 		_fade_music_in()
 	terms_accepted = false
@@ -736,9 +752,9 @@ func register_win() -> Dictionary:
 	return {"streak": streak, "cycle_day": idx + 1, "reward": STREAK_REWARDS[idx]}
 
 
-## Adds a streak reward (hints go to the hint bank, power to the stock).
+## Adds a streak reward (coins and power).
 func give_reward(reward: Dictionary, times: int = 1) -> void:
-	bonus_hints += int(reward.get("hints", 0)) * times
+	coins += int(reward.get("coins", 0)) * times
 	power_charges = mini(power_charges + int(reward.get("power", 0)) * times, MAX_POWER)
 	save_game()
 
@@ -789,6 +805,18 @@ func toggle_sound() -> void:
 
 func toggle_vibration() -> void:
 	vibration_on = not vibration_on
+	save_game()
+
+
+## Settings: the screen mode ("light", "dark"...).
+func set_look(id: String) -> void:
+	Look.use(id)
+	save_game()
+
+
+## Settings: how thick the arrows are (body width in cells, kept within Look's limits).
+func set_arrow_body(width: float) -> void:
+	Look.set_body(width)
 	save_game()
 
 
@@ -879,6 +907,10 @@ func _on_back_key() -> void:
 	var options := _find_options(get_tree().root)
 	if options:
 		options._go_back()
+		return
+	var update_card := get_tree().get_first_node_in_group("update_popup")
+	if update_card:
+		update_card.later()
 		return
 	AppLinks.send_to_background()
 

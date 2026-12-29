@@ -1,0 +1,78 @@
+extends SceneTree
+## args: tag mode level theme body taps
+var a: PackedStringArray
+var f := 0
+func _initialize() -> void:
+	a = OS.get_cmdline_user_args(); seed(5)
+func _process(_d: float) -> bool:
+	f += 1
+	for l in root.find_children("*", "CanvasLayer", false, false):
+		if l.layer == 90: l.visible = false
+	if f == 3: run()
+	return false
+func w(s: float) -> void: await create_timer(s).timeout
+func snap(n: String) -> void:
+	await process_frame
+	var i := root.get_texture().get_image()
+	i.save_png("C:/Users/User/AppData/Local/Temp/claude/s/657873219515/scratchpad/cap/%s%s.png" % [a[0], n])
+	if n == "" or n == "_1": print("SIZE ", i.get_size())
+func press(t: String) -> void:
+	for b in current_scene.find_children("*", "Button", true, false):
+		if b.is_visible_in_tree() and str(b.get_meta("dress_text", b.text)).to_upper().begins_with(t):
+			b.pressed.emit(); return
+func run() -> void:
+	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
+	DisplayServer.window_set_size(Vector2i(1080, 2280))
+	var gd := root.get_node("GameData")
+	var lv := int(a[2])
+	for k in ["tutorial_done", "zoom_tip_seen", "terms_accepted"]: gd.set(k, true)
+	gd.set("music_on", true)
+	for k in ["balloons","color","crates","targets","ice","mirrors","golden","bonus","links","flips","chain","prism","wavy","creep","giant","dense","made_drill","made_bomb","made_laser","made_rainbow"]: gd.get("seen_features")[k] = true
+	gd.set("boosters_seen", ["drill","bomb","laser","rainbow"])
+	gd.set("unlocked_level", lv); gd.set("current_level", lv); gd.set("map_seen_level", lv)
+	var st := {}
+	for i in range(1, lv): st[i] = 3 if i % 6 else 2
+	gd.set("stars", st); gd.set("coins", 1250); gd.set("streak", 6); gd.set("best_streak", 12); gd.set("streak_last_day", gd.call("local_day"))
+	var bo = gd.get("boosters")
+	if bo is Dictionary:
+		for k in bo: bo[k] = 3
+	var dd = gd.get("daily_done")
+	for i in range(1, 29):
+		if i % 9 != 0: dd[gd.call("utc_day") - i] = true
+	gd.call("set_look", a[3]); gd.call("set_arrow_body", float(a[4]))
+	await w(0.2)
+	match a[1]:
+		"home", "daily", "me":
+			change_scene_to_file("res://scenes/Home.tscn"); await w(1.0)
+			if a[1] == "daily": current_scene.call("show_tab", 1); await w(1.0)
+			await snap("")
+		"opt":
+			change_scene_to_file("res://scenes/Home.tscn"); await w(0.6)
+			load("res://scripts/OptionsScreen.gd").open(current_scene, false, "settings"); await w(1.0)
+			await snap("")
+		"map":
+			change_scene_to_file("res://scenes/LevelSelect.tscn"); await w(2.5)
+			await snap("_1")
+			current_scene.get("_scroll").scroll_vertical = 0; await w(0.5)
+			await snap("_2")
+		_:
+			change_scene_to_file("res://scenes/GameScene.tscn"); await w(5.0)
+			press("PLAY"); await w(2.5)
+			var s := current_scene; var m = s.get("maze")
+			await snap("_1")
+			if a[1] == "win":
+				m.call("celebrate_picture"); await w(2.0)
+				s.set("playing", false); s.set("lives", 3); s.call("_on_won", 0); await w(6.5)
+				await snap("_win"); quit(); return
+			for i in int(a[5]):
+				var h = m.hint_arrow()
+				if h == null: break
+				if a[1] == "power" and i == int(a[5]) - 1:
+					s.call("_combo" if false else "get_class"); m.set("armed", 2); m.set("power_armed", true)
+				m.call("_tap", m.get_parent().get_global_transform().affine_inverse() * (h.get("_follow").global_position as Vector2))
+				if i >= int(a[5]) - 3:
+					for k in 4: await w(0.13); await snap("_t%d_%d" % [i, k])
+				await w(2.0)
+				if not s.get("playing"): break
+			await snap("_end")
+	quit()

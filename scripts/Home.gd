@@ -8,6 +8,7 @@ extends Control
 ## Built in code; a tab is rebuilt every time it is opened.
 
 const GAME_SCENE := "res://scenes/GameScene.tscn"
+const UpdatePopup := preload("res://scripts/UpdatePopup.gd")
 const SLOT_TEX := preload("res://icons/fx/hud_slot.png")
 const HUD_ROW := 88.0     # top-bar resource chip height (= portrait size, so centres line up)
 const SLOT_H := 46.0      # dark slot body height
@@ -77,6 +78,22 @@ func _ready() -> void:
 	if GameData.quit_notice != "":
 		AdManager._toast.call_deferred(GameData.quit_notice)
 		GameData.quit_notice = ""
+	AppUpdater.state_changed.connect(_offer_update)
+	AppUpdater.check()
+	_offer_update()
+
+
+## Opens the "new version" card, unless another popup is up (then it waits for the next visit).
+func _offer_update() -> void:
+	if not AppUpdater.wants_card():
+		return
+	await get_tree().create_timer(0.6).timeout
+	if not AppUpdater.wants_card():
+		return
+	for c in get_children():
+		if c is CanvasLayer:
+			return
+	UpdatePopup.offer(self)
 
 
 func show_tab(i: int) -> void:
@@ -239,49 +256,31 @@ func _build_main(root: Control) -> void:
 
 	col.add_child(_expand())
 	var target := HomeTarget.new()
-	target.custom_minimum_size = Vector2(0, 470)
+	# Shorter phones: a smaller target, so the world card and PLAY keep their room.
+	target.custom_minimum_size = Vector2(0, clampf(get_viewport_rect().size.y - 905.0, 330.0, 470.0))
 	target.pressed.connect(_start_level.bind(level))
 	col.add_child(target)
 	var num := VBoxContainer.new()
 	num.set_anchors_preset(Control.PRESET_FULL_RECT)
 	num.alignment = BoxContainer.ALIGNMENT_CENTER
-	num.add_theme_constant_override("separation", -16)
+	var fit := target.custom_minimum_size.y / 470.0   # the texts shrink with the target
+	num.add_theme_constant_override("separation", int(-16 * fit))
 	target.add_child(num)
-	var cap := _label("LEVEL", 24, GOLD_TEXT, 900)
+	var cap := _label("LEVEL", int(24 * fit), GOLD_TEXT, 900)
 	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	num.add_child(cap)
-	var big := _label(str(level), 84 if level < 100 else 70, GOLD_TEXT, 900)
+	var big := _label(str(level), int((84 if level < 100 else 70) * fit), GOLD_TEXT, 900)
 	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	num.add_child(big)
 	_passthrough(target)
 
-	# How far through this world.
-	col.add_child(_gap(4))
-	var world_size := clampi(GameData.MAX_LEVELS - world * LEVELS_PER_WORLD, 1, LEVELS_PER_WORLD)  # the newest world may be shorter
-	var cleared := clampi(GameData.unlocked_level - 1 - world * LEVELS_PER_WORLD, 0, world_size)
-	var prog := _glass_panel(30, 26, 26, 14, 18)
-	prog.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	prog.custom_minimum_size = Vector2(470, 0)
-	var pvb := VBoxContainer.new()
-	pvb.add_theme_constant_override("separation", 10)
-	prog.add_child(pvb)
-	var ph2 := HBoxContainer.new()
-	pvb.add_child(ph2)
-	var wl := _label("World %d · %s" % [world + 1, Worlds.name_of(world)], 26, Color.WHITE, 800)
-	wl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ph2.add_child(wl)
-	ph2.add_child(_label("%d/%d" % [cleared, world_size], 26, GOLD, 900))
-	pvb.add_child(_bar(cleared / float(world_size), GOLD, Color(1, 1, 1, 0.15), 14))
-	var map_hint := _label("Tap to open the map  >", 20, LILAC, 800)
-	map_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	pvb.add_child(map_hint)
-	col.add_child(prog)
-	prog.mouse_filter = Control.MOUSE_FILTER_STOP
-	prog.gui_input.connect(func(e: InputEvent) -> void:
-		var mb := e as InputEventMouseButton
-		if mb and mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
-			GameData.play_sfx("tap")
-			get_tree().change_scene_to_file("res://scenes/LevelSelect.tscn"))
+	# The world and the way to the map.
+	col.add_child(_gap(40))   # its prop peeks over the card's top edge
+	var world_card := WorldCard.new().setup(level, get_viewport_rect().size.x - 64.0, _font(900))
+	world_card.pressed.connect(func() -> void:
+		GameData.play_sfx("tap")
+		get_tree().change_scene_to_file("res://scenes/LevelSelect.tscn"))
+	col.add_child(world_card)
 
 	col.add_child(_expand())
 	var play := _button_3d(GOLD, GOLD_LIP, 56, 140, false)
@@ -328,7 +327,7 @@ func _daily_tile(sub: Label) -> Button:
 	var done := GameData.daily_done.has(today)
 	var b := _tile_button()
 	var h := _tile_row(b)
-	h.add_child(_icon("res://icons/fx/home_ic_daily.png", 78))
+	h.add_child(_icon("res://icons/ic_calendar.svg", 78))
 	var v := VBoxContainer.new()
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", 0)
@@ -362,7 +361,7 @@ func _daily_tile(sub: Label) -> Button:
 func _streak_tile() -> Button:
 	var b := _tile_button()
 	var h := _tile_row(b)
-	h.add_child(_icon("res://icons/fx/home_ic_streak.png", 78))
+	h.add_child(_icon("res://icons/ic_flame.svg", 78))
 	var v := VBoxContainer.new()
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", 8)
@@ -751,7 +750,7 @@ func _build_me(root: Control) -> void:
 		_toggle_row("opt_vibrate", Color("#ec4899"), "Vibration", GameData.vibration_on, func(on: bool) -> void:
 			if on != GameData.vibration_on:
 				GameData.toggle_vibration()),
-		_me_row("opt_settings", Color("#3b82f6"), "More settings", "settings"),
+		_me_row("opt_settings", Color("#3b82f6"), "Dark mode & arrow size", "settings"),
 	]))
 	list.add_child(_section("ENJOYING THE GAME?"))
 	list.add_child(_me_card([
@@ -1015,6 +1014,7 @@ func _icon(path: String, px: int) -> TextureRect:
 	r.custom_minimum_size = Vector2(px, px)
 	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	r.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	r.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return r

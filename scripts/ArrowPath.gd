@@ -18,10 +18,20 @@ extends Node2D
 
 signal escaped(arrow: ArrowPath)
 
+
+## Sets the board's arrow colours (an empty list = the usual ones; gold always stays).
+static func use_palette(list: Array) -> void:
+	ARROW_COLORS = BASE_COLORS.duplicate()
+	for i in mini(list.size(), LevelGenerator.GOLD):
+		ARROW_COLORS[i] = list[i]
+
+
 enum Special { NONE, DRILL, BOMB, LASER, RAINBOW }
 
-## Arrow colours. Arrows of the same colour crush each other on contact.
-const ARROW_COLORS: Array[Color] = [
+## Arrow colours. Arrows of the same colour crush each other on contact. A picture level
+## brings its own (use_palette); every other board has the BASE_COLORS.
+static var ARROW_COLORS: Array[Color] = BASE_COLORS.duplicate()
+const BASE_COLORS: Array[Color] = [
 	Color("#e11d48"),  # ruby
 	Color("#2563eb"),  # blue
 	Color("#059669"),  # emerald
@@ -52,12 +62,12 @@ const FX_FLARE := preload("res://icons/fx/fx_flare.png")
 const BADGE := 1.25         # badge size on the body, in cells
 const CURVE := 0.5          # radius of the rounded bends, in cells (0.5 = a zigzag becomes a smooth wave)
 ## Chunky look (2026-10-30): a thicker tube and a bigger, bolder head, so arrows read as
-## arrows even on big boards. All sizes are shares of one cell.
-const BODY := 0.33          # coloured tube
+## arrows even on big boards. All sizes are shares of one cell; the tube is Look.body wide
+## (the player picks it in Settings).
 const RIM := 0.08           # dark outline added around the tube
-const HEAD_TIP := 0.42      # how far the tip sits in front of the head cell's centre
-const HEAD_BACK := 0.17     # how far back the barbs sweep
-const HEAD_HALF := 0.38     # half the head's width (barb to barb)
+const HEAD_TIP := 0.45      # how far the tip sits in front of the head cell's centre
+const HEAD_BACK := 0.22     # how far back the barbs sweep
+const HEAD_HALF := 0.43     # half the head's width (barb to barb)
 const ARC_STEPS := 8        # line segments per rounded bend
 
 var cells: Array[Vector2i] = []   # grid cells, tail first, head last
@@ -109,6 +119,7 @@ var _fade_line := Line2D.new()     # the part of the arrow crossing the maze edg
 var _decor := Node2D.new()         # special-arrow markings
 var _fletch := Node2D.new()        # tail feathers, drawn under the body
 var _head := Polygon2D.new()
+var _head_edge := Line2D.new()
 var _corners := PackedVector2Array()
 var _body_pts := PackedVector2Array()  # the rounded body route at rest, tail -> head (board coordinates)
 var _corner_offsets := PackedFloat32Array()  # distance along the route of each corner
@@ -188,30 +199,12 @@ func setup(p_cells: Array[Vector2i], p_cell_size: float, cols: int, rows: int,
 		l.end_cap_mode = Line2D.LINE_CAP_ROUND
 		l.antialiased = true
 		add_child(l)
-	var s := cell_size
-	# UI kit v2: a chunkier tube with a darker rim and a violet-tinted drop shadow.
-	_glow.width = s * 0.62
-	_line.width = s * BODY
-	_outline.width = _line.width + s * RIM
-	_shadow.width = _outline.width + s * 0.02
-	_shadow.default_color = Color(0.16, 0.08, 0.43, 0.22)
-	_shadow.position = Vector2(s * 0.035, s * 0.08)
-	# Bands shifted toward / away from the light, kept inside the body.
-	_low.width = _line.width * 0.55
-	_low.position = -LIGHT * s * 0.035
-	_hi.width = _line.width * 0.42
-	_hi.position = LIGHT * s * 0.032
-	_shine.width = _line.width * 0.26
-	_shine.position = LIGHT * s * 0.055
-	for l: Line2D in _body_lines():
-		_base_widths[l] = l.width
 	_glint_phase = randf() * GLINT_PERIOD
 	set_process(true)
 	_fletch.draw.connect(_draw_fletching)
 	add_child(_fletch)
 	move_child(_fletch, _outline.get_index())
 
-	_fade_line.width = _line.width
 	_fade_line.begin_cap_mode = Line2D.LINE_CAP_NONE
 	_fade_line.end_cap_mode = Line2D.LINE_CAP_ROUND
 	_fade_line.antialiased = true
@@ -223,40 +216,24 @@ func setup(p_cells: Array[Vector2i], p_cell_size: float, cols: int, rows: int,
 	_decor.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(_decor)
 
-	# Notched arrowhead (UI kit v2): tip, two swept-back barbs and a notch at the back.
-	var tip := Vector2(s * HEAD_TIP, 0)
-	var barb_l := Vector2(-s * HEAD_BACK, -s * HEAD_HALF)
-	var barb_r := Vector2(-s * HEAD_BACK, s * HEAD_HALF)
-	var notch := Vector2(-s * 0.05, 0)
-	var head_shape := _rounded_polygon([tip, barb_l, notch, barb_r], s * 0.045)
-	_head.polygon = head_shape
 	_head.antialiased = true
-	var rim_shape: PackedVector2Array = Geometry2D.offset_polygon(head_shape, s * RIM * 0.5, Geometry2D.JOIN_ROUND)[0]
-	_head_rim.polygon = rim_shape
 	_head_rim.antialiased = true
 	_head_rim.show_behind_parent = true
 	_head.add_child(_head_rim)
-	_head_shadow.polygon = rim_shape
-	_head_shadow.color = _shadow.default_color
 	_head_shadow.antialiased = true
-	# Two halves, each lit by how much it faces the light (upper half bright, lower half shaded).
-	var inner := [tip.lerp(notch, 0.12), barb_l.lerp(notch, 0.22), notch.lerp(tip, 0.18), barb_r.lerp(notch, 0.22)]
-	for half in [[inner[0], inner[1], inner[2]], [inner[0], inner[2], inner[3]]]:
+	for k in 2:
 		var f := Polygon2D.new()
-		f.polygon = PackedVector2Array(half)
 		f.antialiased = true
 		_head.add_child(f)
 		_facets.append(f)
-		_facet_normals.append(Vector2(0, -1) if half[1] == inner[1] else Vector2(0, 1))
+		_facet_normals.append(Vector2(0, -1) if k == 0 else Vector2(0, 1))
 	# A crisp light edge along the upper barb, like the gloss stripe on the body.
-	var edge := Line2D.new()
-	edge.points = PackedVector2Array([tip.lerp(barb_l, 0.12), tip.lerp(barb_l, 0.78)])
-	edge.width = s * 0.04
-	edge.default_color = Color(1, 1, 1, 0.6)
-	edge.begin_cap_mode = Line2D.LINE_CAP_ROUND
-	edge.end_cap_mode = Line2D.LINE_CAP_ROUND
-	edge.antialiased = true
-	_head.add_child(edge)
+	_head_edge.default_color = Color(1, 1, 1, 0.6)
+	_head_edge.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	_head_edge.end_cap_mode = Line2D.LINE_CAP_ROUND
+	_head_edge.antialiased = true
+	_head.add_child(_head_edge)
+	_size_parts()
 	_follow.rotates = true
 	_follow.loop = false
 	add_child(_path)
@@ -266,6 +243,55 @@ func setup(p_cells: Array[Vector2i], p_cell_size: float, cols: int, rows: int,
 
 	set_special(p_special, false)
 	_apply_color(base_color())
+	_refresh()
+
+
+## Every width and the head's shape, from the thickness the player picked (Look.body).
+func _size_parts() -> void:
+	var s := cell_size
+	# UI kit v2: a chunkier tube with a darker rim and a violet-tinted drop shadow.
+	var k := Look.body / Look.BODY_DEFAULT
+	_glow.width = s * (Look.body + 0.2)
+	_line.width = s * Look.body
+	_outline.width = _line.width + s * RIM
+	_shadow.width = _outline.width + s * 0.02
+	_shadow.default_color = Color(0, 0, 0, 0.45) if Look.is_dark() else Color(0.16, 0.08, 0.43, 0.22)
+	_shadow.position = Vector2(s * 0.035, s * 0.08)
+	# Bands shifted toward / away from the light, kept inside the body.
+	_low.width = _line.width * 0.55
+	_low.position = -LIGHT * s * 0.035 * k
+	_hi.width = _line.width * 0.42
+	_hi.position = LIGHT * s * 0.032 * k
+	_shine.width = _line.width * 0.26
+	_shine.position = LIGHT * s * 0.055 * k
+	for l: Line2D in _body_lines():
+		_base_widths[l] = l.width
+	_fade_line.width = _line.width
+
+	# Notched arrowhead (UI kit v2): tip, two swept-back barbs and a notch at the back.
+	var h := s * Look.head_scale()
+	var tip := Vector2(s * HEAD_TIP, 0)
+	var barb_l := Vector2(-h * HEAD_BACK, -h * HEAD_HALF)
+	var barb_r := Vector2(-h * HEAD_BACK, h * HEAD_HALF)
+	var notch := Vector2(-s * 0.05, 0)
+	var head_shape := _rounded_polygon([tip, barb_l, notch, barb_r], s * 0.045)
+	_head.polygon = head_shape
+	var rim_shape: PackedVector2Array = Geometry2D.offset_polygon(head_shape, s * RIM * 0.5, Geometry2D.JOIN_ROUND)[0]
+	_head_rim.polygon = rim_shape
+	_head_shadow.polygon = rim_shape
+	_head_shadow.color = _shadow.default_color
+	# Two halves, each lit by how much it faces the light (upper half bright, lower half shaded).
+	var inner := [tip.lerp(notch, 0.12), barb_l.lerp(notch, 0.22), notch.lerp(tip, 0.18), barb_r.lerp(notch, 0.22)]
+	_facets[0].polygon = PackedVector2Array([inner[0], inner[1], inner[2]])
+	_facets[1].polygon = PackedVector2Array([inner[0], inner[2], inner[3]])
+	_head_edge.points = PackedVector2Array([tip.lerp(barb_l, 0.12), tip.lerp(barb_l, 0.78)])
+	_head_edge.width = s * 0.04
+
+
+## The player changed the mode or the thickness in Settings: wear it right away.
+func restyle() -> void:
+	_size_parts()
+	_apply_color(_color)
 	_refresh()
 
 
@@ -723,11 +749,12 @@ func _draw_fletching() -> void:
 	# One shield-shaped feather per side, (along, out) in cells from the tail.
 	var shape := [Vector2(0.4, 0.05), Vector2(0.3, 0.15), Vector2(0.17, 0.23), Vector2(0.04, 0.29),
 		Vector2(-0.07, 0.31), Vector2(-0.03, 0.2), Vector2(0.0, 0.05)]
+	var spread := (Look.body - Look.BODY_DEFAULT) * 0.5 * s   # feathers sit on the shaft, thin or thick
 	for side: float in [-1.0, 1.0]:
 		var out := n * side
 		var vane := PackedVector2Array()
 		for q: Vector2 in shape:
-			vane.append(tail + d * q.x * s + out * q.y * s)
+			vane.append(tail + d * q.x * s + out * (q.y * s + spread))
 		var rim_pts := Geometry2D.offset_polygon(vane, s * 0.028, Geometry2D.JOIN_ROUND)
 		if not rim_pts.is_empty():
 			_fletch.draw_colored_polygon(rim_pts[0], rim)
@@ -737,8 +764,8 @@ func _draw_fletching() -> void:
 		if not lit:
 			_fletch.draw_colored_polygon(vane, Color(_color.darkened(0.3), 0.18))
 		# A band of the arrow colour across the feather, and a lit outer edge.
-		var band_a := tail + d * s * 0.2 + out * s * 0.06
-		var band_b := tail + d * s * 0.06 + out * s * 0.26
+		var band_a := tail + d * s * 0.2 + out * (s * 0.06 + spread)
+		var band_b := tail + d * s * 0.06 + out * (s * 0.26 + spread)
 		_fletch.draw_line(band_a, band_b, _color, s * 0.05, true)
 		if lit:
 			_fletch.draw_polyline(PackedVector2Array([vane[1], vane[2], vane[3]]), Color(1, 1, 1, 0.75), s * 0.022, true)
@@ -951,7 +978,7 @@ func _edge_alpha(d: float) -> float:
 func _apply_color(color: Color) -> void:
 	_color = color
 	var face := color.lightened(0.12 * _press)
-	var rim := color.darkened(0.45).lerp(Color("#ef4444"), _red)
+	var rim := Look.rim(color).lerp(Color("#ef4444"), _red)
 	_line.default_color = face
 	_outline.default_color = rim
 	_low.default_color = face.darkened(0.14)

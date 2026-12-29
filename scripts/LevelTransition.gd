@@ -38,7 +38,7 @@ const RED_OUT := Color("#450a0a")
 const RIBBON := preload("res://icons/fx/map_banner.png")
 const SPARK := preload("res://icons/fx/confetti_star.png")
 const GLOW := preload("res://icons/fx/crush_glow.png")
-const FLAME := preload("res://icons/flame.svg")
+const FLAME := preload("res://icons/ic_flame.svg")
 const STAR := preload("res://icons/star_on.svg")
 const MASCOT_HAPPY := preload("res://icons/fx/mascot_happy.png")
 const MASCOT_WOW := preload("res://icons/fx/mascot_wow.png")
@@ -93,7 +93,8 @@ func close(at: Vector2 = Vector2(-1, -1), time: float = 0.5) -> void:
 
 ## The next level announced on the curtain. `stamp` = "HARD LEVEL" / "SUPER HARD" or "";
 ## `sub` = the goal in a few words ("Pop 4 balloons!").
-func show_title(title: String, stamp: String = "", stamp_color: Color = Color("#ef4444"), sub: String = "") -> void:
+func show_title(title: String, stamp: String = "", stamp_color: Color = Color("#ef4444"), sub: String = "",
+		shape: Texture2D = null) -> void:
 	var view := get_viewport().get_visible_rect().size
 	var hard := stamp != ""
 	var c := Vector2(view.x / 2.0, view.y * 0.4)   # medal centre
@@ -196,6 +197,16 @@ func show_title(title: String, stamp: String = "", stamp_color: Color = Color("#
 		sub_label.pivot_offset = sub_label.size / 2.0
 		sub_label.modulate.a = 0.0
 		_card.add_child(sub_label)
+
+	# What the arrows of this level draw (LevelPlan).
+	if shape:
+		var side := clampf(view.y - below - 130.0, 0.0, 230.0)
+		var pic := _tex(shape, Vector2(side, side), Vector2(view.x / 2.0, below + 120.0 + side / 2.0))
+		pic.modulate = Color("#fde68a", 0.0)
+		_card.add_child(pic)
+		var pt := pic.create_tween()
+		pt.tween_interval(1.2 if hard else 0.75)
+		pt.tween_property(pic, "modulate:a", 1.0, 0.3)
 
 	# Mascot peeking in from the bottom corner.
 	var mascot := _tex(MASCOT_WOW if hard else MASCOT_HAPPY, Vector2(230, 230), Vector2(view.x - 110.0, view.y + 130.0))

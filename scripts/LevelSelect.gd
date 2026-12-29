@@ -9,15 +9,15 @@ extends Control
 
 const GAME_SCENE := "res://scenes/GameScene.tscn"
 const DAILY_SCENE := "res://scenes/Home.tscn"   # opens on its Daily tab (GameData.open_daily_tab)
-const STAR_TEXTURE := preload("res://icons/star.svg")
-const FLAME := preload("res://icons/flame.svg")
+const STAR_TEXTURE := preload("res://icons/star.svg")   # white, for the empty places
+const STAR_GOLD := preload("res://icons/ic_star.svg")
+const FLAME := preload("res://icons/ic_flame.svg")
+const FLAME_SUPER := preload("res://icons/ic_flame_super.svg")
 const TITLE_FONT := preload("res://theme/fonts/LuckiestGuy-Regular.ttf")
 const MASCOT := preload("res://icons/fx/mascot_happy.png")
 const DECO_CLOUD := preload("res://icons/fx/deco_cloud.png")
 ## One hand-drawn Affinity prop per world (world_01.png .. world_25.png), never repeated.
 const WORLD_PROP := "res://icons/fx/world_%02d.png"
-const STAR_ON := Color("#fbbf24")
-const STAR_OFF := Color(0.39, 0.45, 0.55, 0.35)
 const INK := Color("#3b0764")
 const GOLD := Color("#fbbf24")
 const GOLD_LIP := Color("#b45309")
@@ -36,6 +36,7 @@ var _w := 720.0
 var _current := 1
 var _buttons := {}              # level -> Button (only worlds that are unfolded)
 var _stars := {}                # level -> Array of star TextureRects
+var _plates := {}               # level -> Panel still waiting for its picture
 var _scroll: ScrollContainer
 var _list: VBoxContainer
 var _scrolled_at := -10000      # msec of the last scroll move (a drag must not open a level)
@@ -75,7 +76,7 @@ func _ready() -> void:
 	if not _check_streak() and hop_from > 0 and RatePopup.is_due():
 		await get_tree().create_timer(1.2).timeout  # let the pin finish its hop first
 		if is_inside_tree():
-			RatePopup.ask(self)
+			AppReview.ask(self)
 
 
 # --- Map -------------------------------------------------------------------------------------
@@ -180,9 +181,7 @@ func _world_card(w: int, unfolded: bool) -> Control:
 		var lock_row := HBoxContainer.new()
 		lock_row.alignment = BoxContainer.ALIGNMENT_CENTER
 		lock_row.add_theme_constant_override("separation", 12)
-		var padlock := _padlock(Color("#94a3b8"))
-		padlock.custom_minimum_size = Vector2(40, 44)
-		lock_row.add_child(padlock)
+		lock_row.add_child(_icon("res://icons/ic_lock.svg", 48))
 		lock_row.add_child(_text("Unlocks at level %d" % first, 28, Color("#64748b"), _heavy))
 		col.add_child(lock_row)
 	if not reached:
@@ -264,7 +263,7 @@ func _world_header(w: int, info: Dictionary, first: int, last: int, reached: boo
 		head.add_child(prop)
 	# Texts.
 	var tag := _text("WORLD %d" % (w + 1), 24, Color(1, 1, 1, 0.85), _heavy)
-	tag.position = Vector2(28, 18)
+	tag.position = Vector2(28, 10)
 	head.add_child(tag)
 	var title := _text(String(info.name), 46, Color.WHITE, TITLE_FONT)
 	title.add_theme_color_override("font_outline_color", bottom.darkened(0.45))
@@ -281,8 +280,8 @@ func _world_header(w: int, info: Dictionary, first: int, last: int, reached: boo
 	chip.position = Vector2(28, 112)
 	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var star := TextureRect.new()
-	star.texture = STAR_TEXTURE
-	star.modulate = STAR_ON
+	star.texture = STAR_GOLD
+	star.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	star.custom_minimum_size = Vector2(32, 32)
 	star.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	star.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -329,9 +328,9 @@ func _level_tile(n: int, w: int, size: float) -> Button:
 		lip = GOLD_LIP
 		ink = GOLD_TEXT
 	elif locked:
-		face = Color("#eef2f7")
-		lip = Color("#cbd5e1")
-		ink = Color("#94a3b8")
+		face = Color("#f1eefb")
+		lip = Color("#cfc6ea")
+		ink = Color("#7f73ad")
 	var up := GameSkin.box(face, lip, 28, 9)
 	up.shadow_size = 6
 	up.shadow_offset = Vector2(0, 4)
@@ -342,24 +341,43 @@ func _level_tile(n: int, w: int, size: float) -> Button:
 	for st in ["normal", "hover", "focus", "disabled"]:
 		b.add_theme_stylebox_override(st, up)
 	b.add_theme_stylebox_override("pressed", down)
-	if not locked:
+	var full := b.custom_minimum_size
+	if done:
+		# The picture this level drew, on a light card - the map fills up like a sticker album.
+		var plate := Panel.new()
+		var plate_box := StyleBoxFlat.new()
+		plate_box.bg_color = Color("#fffdf5")
+		plate_box.set_corner_radius_all(20)
+		plate_box.anti_aliasing = true
+		plate.add_theme_stylebox_override("panel", plate_box)
+		plate.position = Vector2(8, 8)
+		plate.size = Vector2(full.x - 16.0, full.y - 47.0)
+		plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(plate)
+		_plates[n] = plate
+		_add_stars(b, n)
+		_number_tag(b, n, lip)
+	elif is_current:
 		GameSkin.add_gloss(b, 12)
-		var num := _text(str(n), 40 if n < 100 else 34, ink, TITLE_FONT)
+		var num := _text(str(n), 48 if n < 100 else 42, ink, TITLE_FONT)
 		num.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		num.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		num.set_anchors_preset(Control.PRESET_FULL_RECT)
-		num.offset_bottom = -26.0 if done else -8.0
-		num.offset_top = 4.0
-		num.add_theme_color_override("font_outline_color", lip.darkened(0.2) if not is_current else Color("#fde68a"))
-		num.add_theme_constant_override("outline_size", 6 if not is_current else 4)
+		num.offset_bottom = -8.0
+		num.offset_top = 14.0
+		num.add_theme_color_override("font_outline_color", Color("#fde68a"))
+		num.add_theme_constant_override("outline_size", 6)
 		b.add_child(num)
 	else:
-		var padlock := _padlock(Color("#b6c2d2"))
-		padlock.size = Vector2(36, 40)
-		padlock.position = (b.custom_minimum_size - padlock.size) * 0.5 - Vector2(0, 4)
+		var padlock := _icon("res://icons/ic_lock.svg", 54)
+		padlock.size = Vector2(54, 54)
+		padlock.position = Vector2((full.x - 54.0) * 0.5, 16)
 		b.add_child(padlock)
-	if done:
-		_add_stars(b, n)
+		var num := _text(str(n), 26, ink, _heavy)
+		num.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		num.size.x = full.x
+		num.position.y = 74
+		b.add_child(num)
 	if is_current:
 		var face_icon := TextureRect.new()
 		face_icon.texture = MASCOT
@@ -374,19 +392,56 @@ func _level_tile(n: int, w: int, size: float) -> Button:
 	var spike := GameData.level_spike(n)
 	if spike > 0.0 and not is_current:
 		var fire := TextureRect.new()
-		fire.texture = FLAME
+		fire.texture = FLAME_SUPER if n % 10 == 0 else FLAME
+		fire.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		fire.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		fire.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		fire.size = Vector2(34, 34) if n % 10 == 0 else Vector2(28, 28)
-		fire.position = Vector2(-8, -10)
-		fire.modulate = Color("#ef4444") if n % 10 == 0 else Color("#fb923c")
-		if locked:
-			fire.modulate.a = 0.55
+		fire.size = Vector2(42, 42) if n % 10 == 0 else Vector2(36, 36)
+		fire.position = Vector2(b.custom_minimum_size.x - fire.size.x + 8.0, -12)
 		fire.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(fire)
 	b.pressed.connect(_on_level_pressed.bind(n))
 	_buttons[n] = b
 	return b
+
+
+## The level number on a finished tile: a small tag on its top left corner.
+func _number_tag(b: Button, n: int, color: Color) -> void:
+	var tag := _text(str(n), 22, Color.WHITE, _heavy)
+	var box := StyleBoxFlat.new()
+	box.bg_color = color
+	box.set_corner_radius_all(14)
+	box.border_color = Color.WHITE
+	box.set_border_width_all(3)
+	box.anti_aliasing = true
+	box.content_margin_left = 9
+	box.content_margin_right = 9
+	tag.add_theme_stylebox_override("normal", box)
+	tag.position = Vector2(-7, -9)
+	b.add_child(tag)
+
+
+## Pictures are made a few per frame, the ones around the current level first, so the map
+## opens at once even with hundreds of levels finished.
+func _process(_delta: float) -> void:
+	for i in 6:
+		if _plates.is_empty():
+			set_process(false)
+			return
+		var n: int = _plates.keys().back()
+		var plate: Panel = _plates[n]
+		_plates.erase(n)
+		if not LevelArt.has(n):
+			continue
+		var pic := TextureRect.new()
+		pic.texture = LevelArt.thumb(n)
+		pic.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pic.position = Vector2(7, 5)
+		pic.size = plate.size - Vector2(14, 10)
+		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		plate.add_child(pic)
 
 
 ## Three small stars along the bottom of a finished tile.
@@ -396,35 +451,19 @@ func _add_stars(b: Button, n: int) -> void:
 	var sz := b.custom_minimum_size
 	for i in 3:
 		var star := TextureRect.new()
-		star.texture = STAR_TEXTURE
+		star.texture = STAR_GOLD if i < count else STAR_TEXTURE
+		star.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		star.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		star.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		var big := 26.0 if i == 1 else 22.0
+		var big := 34.0 if i == 1 else 29.0
 		star.size = Vector2(big, big)
 		star.pivot_offset = star.size * 0.5
-		star.position = Vector2(sz.x * 0.5 + (i - 1) * 24 - big * 0.5, sz.y - 38.0 - (3.0 if i == 1 else 0.0))
-		star.modulate = STAR_ON if i < count else Color(1, 1, 1, 0.4)
+		star.position = Vector2(sz.x * 0.5 + (i - 1) * 30 - big * 0.5, sz.y - 41.0 - (4.0 if i == 1 else 0.0))
+		star.modulate = Color.WHITE if i < count else Color(0, 0, 0, 0.22)
 		star.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(star)
 		list.append(star)
 	_stars[n] = list
-
-
-## A little padlock drawn in code (body + shackle).
-func _padlock(color: Color) -> Control:
-	var c := Control.new()
-	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	c.draw.connect(func() -> void:
-		var s := c.size
-		var body := Rect2(0, s.y * 0.42, s.x, s.y * 0.58)
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = color
-		sb.set_corner_radius_all(int(s.x * 0.2))
-		sb.anti_aliasing = true
-		c.draw_style_box(sb, body)
-		c.draw_arc(Vector2(s.x * 0.5, s.y * 0.42), s.x * 0.3, PI, TAU, 16, color, s.x * 0.14, true)
-		c.draw_circle(body.get_center() - Vector2(0, 2), s.x * 0.1, color.darkened(0.3)))
-	return c
 
 
 func _soon_card() -> Control:
@@ -519,7 +558,7 @@ func _build_top_bar() -> void:
 	var quiver := _chip("res://icons/quiver.svg", Color.WHITE, "", Color.WHITE)
 	_quiver_label = quiver.get_child(0).get_child(1)
 	row.add_child(quiver)
-	row.add_child(_chip("res://icons/star.svg", STAR_ON, str(total), Color.WHITE))
+	row.add_child(_chip("res://icons/ic_star.svg", Color.WHITE, str(total), Color.WHITE))
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(spacer)
@@ -529,7 +568,7 @@ func _build_top_bar() -> void:
 	timer.timeout.connect(_update_quiver)
 	add_child(timer)
 	_update_quiver()
-	row.add_child(_chip("res://icons/flame.svg", Color.WHITE, str(GameData.streak), Color.WHITE))
+	row.add_child(_chip("res://icons/ic_flame.svg", Color.WHITE, str(GameData.streak), Color.WHITE))
 	var gear := Button.new()
 	gear.icon = load("res://icons/gear.svg")
 	gear.expand_icon = true
@@ -593,6 +632,7 @@ func _icon(path: String, size: int) -> TextureRect:
 	r.custom_minimum_size = Vector2(size, size)
 	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	r.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	r.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return r
@@ -651,7 +691,7 @@ func _build_daily_button() -> Button:
 	for state in ["normal", "hover", "focus"]:
 		b.add_theme_stylebox_override(state, normal)
 	b.add_theme_stylebox_override("pressed", _circle(Color("#eff6ff"), Color("#60a5fa"), 6))
-	var icon := _icon("res://icons/calendar.svg", 58)
+	var icon := _icon("res://icons/ic_calendar.svg", 58)
 	icon.position = Vector2(27, 16)
 	icon.size = Vector2(58, 58)
 	b.add_child(icon)
@@ -733,7 +773,8 @@ func _hop(from: int) -> void:
 		fresh.scale = Vector2.ZERO
 	var tw := create_tween()
 	tw.tween_interval(0.35)
-	for n in range(from, _current):
+	# Only the last few: after a long run of NEXT the new tile would stay hidden for seconds.
+	for n in range(maxi(from, _current - 3), _current):
 		for star in _stars.get(n, []):
 			star.scale = Vector2.ZERO
 			tw.tween_callback(GameData.play_sfx.bind("star"))

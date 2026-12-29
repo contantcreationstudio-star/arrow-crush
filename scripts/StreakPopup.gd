@@ -7,7 +7,7 @@ extends CanvasLayer
 
 signal closed
 
-const FLAME := preload("res://icons/flame.svg")
+const FLAME := preload("res://icons/ic_flame.svg")
 const GIFT := preload("res://icons/gift.svg")
 const AD_ICON := preload("res://icons/play_ad.svg")
 
@@ -136,8 +136,8 @@ func _week_track(today: int) -> void:
 
 func _reward_text(reward: Dictionary) -> String:
 	var parts: Array[String] = []
-	if reward.get("hints", 0) > 0:
-		parts.append("+%d Hint" % reward.hints + ("s" if reward.hints > 1 else ""))
+	if reward.get("coins", 0) > 0:
+		parts.append("+%d Coins" % reward.coins)
 	if reward.get("power", 0) > 0:
 		parts.append("+%d Power" % reward.power)
 	return ", ".join(parts)

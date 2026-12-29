@@ -1,8 +1,8 @@
 class_name VictoryScreen
 extends CanvasLayer
 ## Full-screen win card: a glowing violet stage with turning light rays, VICTORY! slamming
-## in, the stars landing one by one with a burst, the finished picture, the rewards
-## counting up and a big pulsing NEXT button. GameScene owns the game logic; this only
+## in, the finished picture building itself tile by tile in a gold frame, the stars landing
+## on it one by one with a burst, the rewards counting up and a big pulsing NEXT button. GameScene owns the game logic; this only
 ## shows the moment and reports which button was pressed.
 
 signal next_pressed(at: Vector2)
@@ -17,7 +17,6 @@ const RIBBON := preload("res://icons/fx/confetti_ribbon.png")
 const GLOW := preload("res://icons/fx/crush_glow.png")
 const BACK_UP := preload("res://icons/fx/btn_back.png")
 const BACK_DOWN := preload("res://icons/fx/btn_back_down.png")
-const CARD := preload("res://icons/fx/vic_card.png")
 const SOCKET := preload("res://icons/fx/vic_socket.png")
 const RIBBON_BANNER := preload("res://icons/fx/vic_ribbon.png")
 const WELCOME := preload("res://scripts/Welcome.gd")
@@ -56,6 +55,7 @@ var _font: SystemFont
 var _done := false
 var _logo: TitleLogo
 var _card: Control
+var _mosaic: PictureMosaic
 var _backdrop: Control
 var _banner := false  # a banner ad sits under the card (see AdManager.show_win_banner)
 const BANNER_GAP := 50.0  # clear space kept between REPLAY and the banner
@@ -125,51 +125,61 @@ func _build(info: Dictionary) -> void:
 	if top_text == "":
 		top_text = "WELL DONE"
 	var banner := Control.new()  # the logo's slot in the column
-	banner.custom_minimum_size = Vector2(640, 245)
+	banner.custom_minimum_size = Vector2(640, 200)
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_content.add_child(banner)
 	_logo = TitleLogo.new()
-	_logo.set_words(top_text, "COMPLETE!", 100, 116,
+	# A long first line ("DAILY CHALLENGE") is set smaller, so it stays on the screen.
+	var top_w := TitleLogo.FONT.get_string_size(top_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 100).x
+	_logo.set_words(top_text, "COMPLETE!", int(100.0 * minf(1.0, 780.0 / maxf(top_w, 1.0))), 116,
 		[Color("#d9f99d"), Color("#4ade80"), Color("#16a34a")], Color("#166534"))
 	_logo.scale = Vector2.ONE * 0.74
-	_logo.position = Vector2(320, 132)
+	_logo.position = Vector2(320, 116)
 	banner.add_child(_logo)
-	var pill: Control = null
 
-	# 2. The card: a glossy gold-rimmed panel holding the stars, praise, picture and rewards.
-	var card := PanelContainer.new()
-	var card_box := StyleBoxTexture.new()
-	card_box.texture = CARD
-	card_box.texture_margin_left = 96
-	card_box.texture_margin_right = 96
-	card_box.texture_margin_top = 96
-	card_box.texture_margin_bottom = 96
-	card_box.content_margin_left = 44
-	card_box.content_margin_right = 44
-	card_box.content_margin_top = 22
-	card_box.content_margin_bottom = 34
-	card.add_theme_stylebox_override("panel", card_box)
-	card.custom_minimum_size.x = 620
-	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# A plain holder keeps the card's place in the column, so it can rise in from below
-	# without the layout snapping it back.
-	var holder := Control.new()
-	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	holder.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_content.add_child(holder)
-	holder.add_child(card)
-	_card = card
-	var inside := VBoxContainer.new()
-	inside.add_theme_constant_override("separation", 6)
-	inside.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.add_child(inside)
+	# 2. The hero: the finished picture in a big gold frame. The stars sit on the frame's top
+	#    edge and the praise ribbon hangs over its bottom edge. Tall phones get a taller picture.
+	var room := view.y - GameData.safe_insets().x - GameData.safe_insets().y - 2.0 * BANNER_GAP
+	if _banner:
+		room -= AdManager.BANNER_RESERVE
+	var note_text := str(info.get("note", ""))
+	var fixed := 200.0 + 74.0 + 136.0 + 30.0 + (44.0 if note_text != "" else 0.0)
+	var hero_h := clampf(room - fixed, 560.0, 820.0)
+	var hero := Control.new()
+	hero.custom_minimum_size = Vector2(640, hero_h)
+	hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content.add_child(hero)
+	_card = Control.new()   # rises in from below, inside the hero's fixed place
+	_card.size = Vector2(640, hero_h)
+	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hero.add_child(_card)
+	var frame_rect := Rect2(16, 100, 608, hero_h - 100 - 56)
+	var shade := Panel.new()   # soft shadow under the frame
+	var shade_box := StyleBoxFlat.new()
+	shade_box.bg_color = Color(0.05, 0.0, 0.2, 0.6)
+	shade_box.set_corner_radius_all(44)
+	shade_box.shadow_color = Color(0.05, 0.0, 0.2, 0.45)
+	shade_box.shadow_size = 20
+	shade.add_theme_stylebox_override("panel", shade_box)
+	shade.position = frame_rect.position + Vector2(6, 12)
+	shade.size = frame_rect.size - Vector2(12, 6)
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_card.add_child(shade)
+	_mosaic = PictureMosaic.new()
+	_mosaic.position = frame_rect.position
+	_mosaic.size = frame_rect.size
+	var picture: Dictionary = info.get("mosaic", {})
+	var pic_name := str(info.get("picture_name", ""))
+	# Clear of the stars above and of the ribbon below.
+	_mosaic.show_picture(picture, Rect2(34, 84, _mosaic.size.x - 68, _mosaic.size.y - 84 - 62))
+	_card.add_child(_mosaic)
 
 	# 3. Stars, each landing in its own gold-rimmed socket.
 	_star_slot = Control.new()
-	_star_slot.custom_minimum_size = Vector2(480, 190)
-	_star_slot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_star_slot.size = Vector2(480, 190)
+	_star_slot.position = Vector2(80, 0)
 	_star_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	inside.add_child(_star_slot)
+	_card.add_child(_star_slot)
 	var stars_on: Array[TextureRect] = []
 	for s: Array in STAR_SLOTS:
 		var socket := _star_rect(SOCKET, [s[0], s[1] + 4.0, float(s[2]) * 1.02, 0.0])
@@ -189,40 +199,12 @@ func _build(info: Dictionary) -> void:
 		_star_slot.add_child(on)
 		stars_on.append(on)
 
-	# 4. The finished picture, like a little tilted photo.
-	var drawer: Callable = info.get("picture", Callable())
-	var photo: PanelContainer = null
-	if drawer.is_valid():
-		photo = PanelContainer.new()
-		var frame := GameSkin.box(Color.WHITE, Color("#ddd6fe"), 20, 7)
-		frame.set_content_margin_all(12)
-		frame.content_margin_bottom = 18
-		frame.shadow_color = Color(0.05, 0.0, 0.2, 0.45)
-		frame.shadow_size = 14
-		frame.shadow_offset = Vector2(0, 6)
-		photo.add_theme_stylebox_override("panel", frame)
-		photo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		var pic := Control.new()
-		pic.custom_minimum_size = Vector2(270, 165)
-		pic.draw.connect(func() -> void: drawer.call(pic))
-		var pic_name := str(info.get("picture_name", ""))
-		if pic_name.is_empty():
-			photo.add_child(pic)
-		else:
-			# Picture levels: the photo gets a caption naming what the arrows drew.
-			var stack := VBoxContainer.new()
-			stack.add_theme_constant_override("separation", 4)
-			stack.add_child(pic)
-			var caption := _label(pic_name + "!", 30, Color("#5b21b6"), TitleLogo.FONT)
-			caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			stack.add_child(caption)
-			photo.add_child(stack)
-
-	# 4b. Praise on a ribbon, over the picture.
+	# 4. Praise on a ribbon, over the frame's bottom edge.
 	var praise := Control.new()
-	praise.custom_minimum_size = Vector2(500, 104)
-	praise.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	praise.size = Vector2(500, 104)
+	praise.position = Vector2(70, hero_h - 108)
 	praise.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_card.add_child(praise)
 	var ribbon := TextureRect.new()
 	ribbon.texture = RIBBON_BANNER
 	ribbon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -246,53 +228,48 @@ func _build(info: Dictionary) -> void:
 	praise_text.pivot_offset = praise_text.size / 2.0
 	praise_text.name = "Word"
 	praise.add_child(praise_text)
-	inside.add_child(praise)
-	if photo:
-		inside.add_child(photo)
 
-	# 5. The small "next level tuned to you" note.
-	var note_text := str(info.get("note", ""))
+	# 5. The small "next level tuned to you" note, on the stage itself.
 	var note: Label = null
 	if note_text != "":
-		note = _label(note_text, 24, Color("#6d28d9"), _font)
-		note.custom_minimum_size.x = 520  # wraps at the card's width (not at zero width while measuring)
-		inside.add_child(note)
+		note = _label(note_text, 24, Color("#ddd6fe"), _font)
+		note.autowrap_mode = TextServer.AUTOWRAP_OFF
+		_content.add_child(note)
 
 	# 6. Rewards.
 	var rewards := HBoxContainer.new()
 	rewards.alignment = BoxContainer.ALIGNMENT_CENTER
 	rewards.add_theme_constant_override("separation", 14)
 	rewards.custom_minimum_size.y = 64
-	inside.add_child(rewards)
+	_content.add_child(rewards)
+	var plate: Control = null
+	if pic_name != "":   # what the arrows drew, first in the row
+		plate = _name_plate(pic_name)
+		rewards.add_child(plate)
 
-	# 7. Buttons, in a plain holder so they can slide in without the layout pulling them back.
+	# 7. Buttons side by side (REPLAY small, NEXT big), in a plain holder.
 	var btn_slot := Control.new()
-	btn_slot.custom_minimum_size = Vector2(640, 116 + 16 + 78 + 10)
+	btn_slot.custom_minimum_size = Vector2(640, 136)
 	btn_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_content.add_child(btn_slot)
 	_next = Button.new()
 	_next.text = str(info.get("next_text", "NEXT LEVEL")).to_upper()
-	_next.custom_minimum_size = Vector2(440, 116)
-	_next.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_next.custom_minimum_size = Vector2(400, 116)
 	_next.add_theme_font_size_override("font_size", 46)
 	GameSkin.button_3d(_next, Color("#22c55e"), Color("#15803d"), Color.WHITE, TitleLogo.FONT)
 	_next.visible = bool(info.get("show_next", true))
 	_next.pressed.connect(func() -> void: _press(func() -> void: next_pressed.emit(_next.get_global_rect().get_center())))
 	_next.size = _next.custom_minimum_size
-	_next.position = Vector2((640 - _next.size.x) / 2.0, 10)
+	_next.position = Vector2(236, 10)
 	btn_slot.add_child(_next)
 	_replay = Button.new()
 	_replay.text = "REPLAY"
-	_replay.custom_minimum_size = Vector2(260, 78)
-	_replay.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_replay.add_theme_font_size_override("font_size", 32)
-	# A solid violet 3D key (matches NEXT, one step quieter) instead of the faint ghost.
+	_replay.custom_minimum_size = Vector2(212, 116)
+	_replay.add_theme_font_size_override("font_size", 34)
 	GameSkin.button_3d(_replay, Color("#8b5cf6"), Color("#5b21b6"), Color.WHITE, TitleLogo.FONT)
 	_replay.pressed.connect(func() -> void: _press(func() -> void: replay_pressed.emit(_replay.get_global_rect().get_center())))
 	_replay.size = _replay.custom_minimum_size
-	_replay.position = Vector2((640 - _replay.size.x) / 2.0, 10 + 116 + 16)
-	if not _next.visible:
-		_replay.position.y = 10
+	_replay.position = Vector2(4.0 if _next.visible else (640 - _replay.size.x) / 2.0, 10)
 	btn_slot.add_child(_replay)
 
 	# Home key, top-left (the HUD's back key is under this screen).
@@ -316,47 +293,35 @@ func _build(info: Dictionary) -> void:
 	# Everything starts hidden and comes in on the timeline.
 	for c: Control in [_star_slot, praise, _next, _replay, _home]:
 		c.modulate.a = 0.0
-	if photo:
-		photo.modulate.a = 0.0
+	if plate:
+		plate.modulate.a = 0.0
 	if note:
 		note.modulate.a = 0.0
 	_next.disabled = true
 	_replay.disabled = true
 
-	var fit_card := func() -> void:
-		var ms := _card.get_combined_minimum_size()
-		_card.size = ms
-		_card.position = Vector2.ZERO
-		(_card.get_parent() as Control).custom_minimum_size = ms
-	fit_card.call()
 	await get_tree().process_frame
 	if not is_inside_tree():
 		return
-	fit_card.call()
-	await get_tree().process_frame
-	if not is_inside_tree():
-		return
-	if _banner:
-		# Short phones: shrink the whole card a little so REPLAY keeps a clear gap above the
-		# banner (a button right next to an ad invites accidental clicks).
-		var room := _center.size.y - 2.0 * BANNER_GAP
-		if _content.size.y > room:
-			_content.pivot_offset = _content.size / 2.0
-			_content.scale = Vector2.ONE * maxf(room / _content.size.y, 0.7)
-			await get_tree().process_frame
-			if not is_inside_tree():
-				return
+	# Short phones: shrink everything a little so the buttons keep a clear gap above the
+	# banner (a button right next to an ad invites accidental clicks).
+	var free := _center.size.y - (2.0 * BANNER_GAP if _banner else 24.0)
+	var need := _content.get_combined_minimum_size().y
+	if need > free:
+		_content.pivot_offset = _content.size / 2.0
+		_content.scale = Vector2.ONE * maxf(free / need, 0.7)
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
 	_rays.position = _star_slot.get_global_rect().get_center()
 	_rays.visible = false  # the backdrop has its own rays now
-	_glow.position = _rays.position - _glow.size / 2.0
 	_backdrop.focus = _logo.get_global_transform().origin
 	for c in _content.get_children():
 		(c as Control).pivot_offset = (c as Control).size / 2.0
-	_play_timeline(banner, pill, stars_on, photo, praise, note, rewards, info)
+	_play_timeline(stars_on, plate, praise, note, rewards, info)
 
 
-func _play_timeline(banner: Control, pill: Control, stars_on: Array[TextureRect], photo: Control,
-		praise: Control, note: Control, rewards: HBoxContainer, info: Dictionary) -> void:
+func _play_timeline(stars_on: Array[TextureRect], plate: Control, praise: Control, note: Control, rewards: HBoxContainer, info: Dictionary) -> void:
 	# Stage fades up, rays start turning.
 	_root.modulate.a = 0.0
 	var fade := _root.create_tween()
@@ -373,8 +338,8 @@ func _play_timeline(banner: Control, pill: Control, stars_on: Array[TextureRect]
 		_sparks(_logo.get_global_transform() * _logo.arrow_tip(), 24)
 		_confetti_burst(0.0)
 		var bob := _logo.create_tween().set_loops()
-		bob.tween_property(_logo, "position:y", 142.0, 1.2).set_trans(Tween.TRANS_SINE)
-		bob.tween_property(_logo, "position:y", 150.0, 1.2).set_trans(Tween.TRANS_SINE))
+		bob.tween_property(_logo, "position:y", 112.0, 1.2).set_trans(Tween.TRANS_SINE)
+		bob.tween_property(_logo, "position:y", 120.0, 1.2).set_trans(Tween.TRANS_SINE))
 	_at(0.1, func() -> void: _logo.play(_shake))
 
 	# The card rises from below with a bounce while the arrow is flying in.
@@ -394,16 +359,17 @@ func _play_timeline(banner: Control, pill: Control, stars_on: Array[TextureRect]
 	var after_stars := first + earned * 0.38 + 0.1
 	if earned > 0:
 		_at(first, func() -> void:
+			_glow.position = _star_slot.get_global_rect().get_center() - _glow.size / 2.0
 			var g := _glow.create_tween()
 			g.tween_property(_glow, "modulate:a", 0.55, 0.5)
 			var pulse := _glow.create_tween().set_loops()
 			pulse.tween_property(_glow, "scale", Vector2.ONE * 1.12, 1.1).set_trans(Tween.TRANS_SINE)
 			pulse.tween_property(_glow, "scale", Vector2.ONE * 0.94, 1.1).set_trans(Tween.TRANS_SINE))
 
-	if photo:
-		photo.rotation = -0.06
-		_at(after_stars, _pop_in.bind(photo, 0.4))
-		after_stars += 0.2
+	# The picture builds itself tile by tile as the frame lands; its name joins the rewards.
+	_at(1.35, _mosaic.build)
+	if earned == 3:
+		_confetti_burst(after_stars + 0.2)
 	_at(after_stars, _pop_in.bind(praise, 0.4))
 	# The praise word stamps onto the ribbon a beat later, with a little wobble.
 	var word := praise.get_node("Word") as Control
@@ -421,6 +387,8 @@ func _play_timeline(banner: Control, pill: Control, stars_on: Array[TextureRect]
 	if note:
 		_at(after_stars + 0.15, func() -> void: note.create_tween().tween_property(note, "modulate:a", 1.0, 0.3))
 	_at(after_stars + 0.2, _show_rewards.bind(rewards, info))
+	if plate:
+		_at(after_stars + 0.22, _pop_in.bind(plate, 0.4))
 
 	# Buttons pop in where they stand, always NEXT first then REPLAY, from one tween
 	# (no sliding: before, REPLAY passed under NEXT on the way up and could show first).
@@ -585,6 +553,22 @@ func _press(then: Callable) -> void:
 	_done = true
 	GameData.play_sfx("tap")
 	then.call()
+
+
+## The picture's name on a small violet plate.
+func _name_plate(text: String) -> Control:
+	var p := PanelContainer.new()
+	var box := GameSkin.box(Color("#4c1d95"), Color("#2e1065"), 26, 5)
+	box.content_margin_left = 26
+	box.content_margin_right = 26
+	box.content_margin_top = 5
+	box.content_margin_bottom = 7
+	p.add_theme_stylebox_override("panel", box)
+	var l := _label(text.to_upper(), 28, Color("#fde68a"), TitleLogo.FONT)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	p.add_child(l)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return p
 
 
 # --- Effects ---------------------------------------------------------------------------------

@@ -13,7 +13,7 @@ const BOOSTER_ICONS := {"bomb": "res://icons/bomb.svg", "laser": "res://icons/la
 const BOOSTER_BANNERS := {"drill": "SMASH", "bomb": "MEGA BOOM", "laser": "CROSS LASER", "rainbow": "COLOR WIPE"}
 const STREAK_FOR_POWER := 15  # correct taps in a row (no mistakes) that earn +1 power (once per level)
 const POWER_COLOR := Color("#d97706")
-const TIP_TEXT := "Same colour arrows CRUSH! Chain 3+ for special arrows"
+const TIP_TEXT := "Hit an arrow of the SAME colour to CRUSH both!"
 const ZOOM_TIP_TEXT := "Pinch to zoom - double-tap to fit"
 const LEVEL_SELECT := "res://scenes/Home.tscn"  # Main tab
 const DAILY_SCENE := "res://scenes/Home.tscn"   # opens on the Daily tab (GameData.daily_day >= 0)
@@ -51,6 +51,21 @@ const MOVES_COLOR := Color("#2563eb")
 const BOTH_COLOR := Color("#7c3aed")
 const BONUS_COLOR := Color("#16a34a")
 ## One-time tips the first time each goal shows up.
+## What just happened, in one short line (see _caption). Each is shown the first few times.
+const CAPTIONS := {
+	"drill": ["drill", "DRILL smashed everything in its path"],
+	"bomb": ["bomb", "BOMB blew up all arrows around it"],
+	"laser": ["laser", "LASER cleared its row and column"],
+	"rainbow": ["rainbow", "RAINBOW cleared one whole colour"],
+	"magnet": ["", "Same colour ahead: it slid in and CRUSHED!"],
+	"board_wipe": ["rainbow", "RAINBOW + RAINBOW = the whole board!"],
+	"color_storm": ["rainbow", "RAINBOW + special = one colour and a blast!"],
+	"mega_bomb": ["bomb", "BOMB + BOMB = a giant blast!"],
+	"big_cross": ["bomb", "BOMB + special = 3 rows and 3 columns!"],
+	"cross_blast": ["laser", "2 specials together = row and column blast!"],
+}
+const CAPTION_TIMES := 3        # how often each caption is shown before the player knows it
+const CrushDemo := preload("res://scripts/CrushDemo.gd")
 const GOAL_TIPS := {
 	5: "Limited moves! Crush same colours to save moves",
 	10: "Beat the clock! Every crush adds extra seconds",
@@ -202,6 +217,9 @@ var _moves_start := 0            # moves this level started with (0 = no move li
 var _time_start := 0.0           # seconds on the clock at the start (0 = no clock)
 var _need_help := false          # struggling overall or stuck on this level (GameData.needs_help)
 var _shield := 0                 # bumps that cost no heart (stuck on a level 2+ times)
+var _captions: Array = []        # [icon kind, text] waiting for the caption pill (see _caption)
+var _caption_up := false
+var _banner_tween: Tween          # the text banner on screen now
 var _nudges := 0                 # hint-button nudges shown this level (max 2)
 # The next maze is built on a background thread while the win / fail card is up, so the
 # level curtain never freezes while ~0.3-1.5 s of maze building runs.
@@ -213,6 +231,7 @@ var _fly_layer: CanvasLayer      # the flying goal pieces, above the HUD
 var _flying := 0                 # pieces in the air right now (a big chain caps the show)
 var _picked_boosters := {}       # goal card: boosters picked to start the level with (kind -> true)
 const CHAIN_FOR := {"drill": 3, "bomb": 4, "laser": 5, "rainbow": 7}   # arrows in one tap for each special
+var _dock_box: StyleBoxFlat      # behind the power keys (follows the screen mode)
 var _away := false               # the app went to the background mid-level (clock frozen)
 var _victory: VictoryScreen = null   # the full-screen win card while it is up
 var _intro_hold := false         # the level curtain is up: the goal card waits for it to open
@@ -229,6 +248,7 @@ func _ready() -> void:
 	maze.zoomed.connect(_on_zoomed)
 	maze.goals_changed.connect(_on_goals_changed)
 	maze.special_made.connect(_on_special_made)
+	maze.explained.connect(_explain)
 	maze.goal_piece.connect(_on_goal_piece)
 	_fly_layer = CanvasLayer.new()
 	_fly_layer.layer = 20
@@ -355,7 +375,7 @@ func _apply_kit_v2() -> void:
 	card.anti_aliasing = true
 	(goal_row.get_parent() as Control).add_theme_stylebox_override("panel", card)
 	var goal_tag := Label.new()
-	goal_tag.text = "GOAL"
+	goal_tag.text = "CRUSH"
 	goal_tag.add_theme_font_override("font", banner.get_theme_font("font"))
 	goal_tag.add_theme_font_size_override("font_size", 18)
 	goal_tag.add_theme_color_override("font_color", Color("#b45309"))
@@ -397,6 +417,7 @@ func _apply_kit_v2() -> void:
 		b.add_theme_constant_override("icon_max_width", int(DOCK_BTN * 0.84))
 	var dock_bar := undo_button.get_parent() as BoxContainer
 	dock_bar.add_theme_constant_override("separation", DOCK_GAP)
+	dock_bar.custom_minimum_size.y = DOCK_BTN  # same height before the first key unlocks
 	var dock_margin := MarginContainer.new()
 	dock_bar.get_parent().add_child(dock_margin)
 	dock_bar.get_parent().move_child(dock_margin, dock_bar.get_index())
@@ -406,10 +427,11 @@ func _apply_kit_v2() -> void:
 	dock_margin.add_theme_constant_override("margin_top", 10)
 	dock_margin.add_theme_constant_override("margin_bottom", 14)
 	var dock := StyleBoxFlat.new()
-	dock.bg_color = Color("#e9e3ff")
+	dock.bg_color = Look.c("dock")
 	dock.set_corner_radius_all(48)
 	dock.border_width_bottom = 7
-	dock.border_color = Color("#c4b5fd")
+	dock.border_color = Look.c("dock_lip")
+	_dock_box = dock
 	dock.shadow_color = Color(0.1, 0.0, 0.3, 0.12)
 	dock.shadow_size = 10
 	dock.shadow_offset = Vector2(0, 4)
@@ -528,6 +550,8 @@ func start_level(n: int) -> void:
 	_charged = false
 	result_popup.hide()
 	maze.input_enabled = true
+	maze.quiet = false
+	_captions.clear()
 
 	# First launch: the hand-made tutorial level. Otherwise the maze is built from the
 	# player's behaviour model, not from the level number.
@@ -588,14 +612,18 @@ func start_level(n: int) -> void:
 		level_label.text = GameData.day_label(_daily)
 		_style_badge(LevelGenerator.Tier.NORMAL)
 	_set_power_armed(false)
+	# The rule stays in view on the first levels; a tip for something new replaces it.
+	tip_label.text = TIP_TEXT
+	tip_label.add_theme_color_override("font_color", Look.c("tip"))
+	tip_label.visible = level <= 6 and _daily < 0
 	if data.cols >= 16 and not GameData.zoom_tip_seen:
 		tip_label.text = ZOOM_TIP_TEXT
 		tip_label.visible = true
 	_setup_goal(data, tier)  # shows the goal banner on moves / clock levels
-	if bool(data.get("deep", false)) and _daily < 0 and not tip_label.visible:
+	if bool(data.get("deep", false)) and _daily < 0 and (not tip_label.visible or level <= 6):
 		# Deep level (Brain Engine): the biggest crush first loses here.
 		tip_label.text = "Brain level: think ahead! Clearing a blocker first can make a bigger chain."
-		tip_label.add_theme_color_override("font_color", BOTH_COLOR)
+		tip_label.add_theme_color_override("font_color", Look.c("tip"))
 		tip_label.visible = true
 	_moves_start = moves_left if has_moves else 0
 	_time_start = time_left if has_clock else 0.0
@@ -611,6 +639,7 @@ func start_level(n: int) -> void:
 	_order_color = int(order.get("color", -1))
 	_order_count = int(order.get("count", 0))
 	_crush_goal = _crush_goal_for(data)
+	maze.crush_goal = _crush_goal
 	_crush_warned = false
 	if resuming:
 		_apply_resume(saved)
@@ -619,6 +648,10 @@ func start_level(n: int) -> void:
 		l.set_meta("shown", "")  # a new level: counts appear without the "changed" animation
 	_update_goals()
 	_new_piece = _introduce_new_piece(data)
+	if _planned() and level > 6 and _new_piece == "" and not _tip_due():
+		tip_label.text = "Draw the %s!" % LevelArt.title(level)
+		tip_label.add_theme_color_override("font_color", Look.c("tip"))
+		tip_label.visible = true
 	_refresh_hud()
 	if _briefing:
 		maze.input_enabled = false
@@ -750,12 +783,35 @@ func _level_started() -> void:
 	if _is_tutorial_level:
 		_start_lesson("level1")
 		return
+	if _daily < 0 and level == GameData.unlocked_level:
+		if level == GameData.HINT_UNLOCK:
+			_new_key(hint_button, "NEW: HINT!")
+		elif level == GameData.UNDO_UNLOCK:
+			_new_key(undo_button, "NEW: UNDO!")
 	if _daily < 0 and not GameData.new_unlocks().is_empty():
 		get_tree().create_timer(0.6).timeout.connect(_introduce_new_power)
 	if level == 2 and _lesson_due("bump"):
 		_start_lesson("bump")
 	elif level == 5 and _lesson_due("power"):
 		_start_lesson("power")
+
+
+## A helper key joins the dock: a banner and a bounce, once.
+func _new_key(key: Button, text: String) -> void:
+	if GameData.seen_features.has(text):
+		return
+	GameData.seen_features[text] = true
+	GameData.save_game()
+	_show_banner(text, GOAL_DONE_COLOR)
+	_bounce_key(key)
+
+
+func _bounce_key(key: Button) -> void:
+	key.pivot_offset = key.size / 2.0
+	var tw := key.create_tween()
+	for i in 2:
+		tw.tween_property(key, "scale", Vector2.ONE * 1.25, 0.14).set_trans(Tween.TRANS_BACK)
+		tw.tween_property(key, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_SINE)
 
 
 ## Lessons after level 1 are for players who did the new short level-1 tutorial (older
@@ -858,16 +914,89 @@ func _on_goal_piece(kind: String, pos: Vector2, delay: float, tex: Texture2D, co
 
 ## The first special arrow a chain makes: stop and show it.
 func _on_special_made(arrow: ArrowPath) -> void:
-	if not playing or _daily >= 0 or _lesson_busy:
-		return
 	var kind: String = GameData.BOOSTERS[int(arrow.special) - 1]
-	if GameData.seen_features.has("made_" + kind):
+	if _daily >= 0 or _lesson_busy or GameData.seen_features.has("made_" + kind):
+		_caption("made_" + kind, kind, "%d arrows in ONE tap made this - tap it!" % maze.chain_size())
 		return
-	GameData.seen_features["made_" + kind] = true
-	GameData.save_game()
 	await get_tree().create_timer(0.8).timeout
-	if playing:
-		_special_showcase(kind)
+	# The chain may have used the new arrow up already: then the next one made is shown.
+	if playing and not _lesson_busy and is_instance_valid(arrow) and maze.arrows.has(arrow):
+		GameData.seen_features["made_" + kind] = true
+		GameData.save_game()
+		_special_showcase(kind, arrow)
+
+
+## The board reports a special going off, a mega combo or a magnet pull.
+func _explain(kind: String) -> void:
+	_caption(kind, CAPTIONS[kind][0], CAPTIONS[kind][1])
+
+
+## A dark pill at the top of the board: [power icon] what just happened. One at a time,
+## and each kind only CAPTION_TIMES times in the game's life.
+func _caption(key: String, icon_kind: String, text: String) -> void:
+	key = "cap_" + key
+	var shown := int(GameData.seen_features.get(key, 0))
+	if not playing or shown >= CAPTION_TIMES or _captions.size() >= 2:
+		return
+	GameData.seen_features[key] = shown + 1
+	_captions.append([icon_kind, text])
+	if not _caption_up:
+		_next_caption()
+
+
+func _next_caption() -> void:
+	if _captions.is_empty():
+		_caption_up = false
+		return
+	_caption_up = true
+	var next: Array = _captions.pop_front()
+	var pill := PanelContainer.new()
+	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill.z_index = HUD_OVER_BOARD
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color("#2e1065")
+	box.border_color = GameSkin.GOLD
+	box.set_border_width_all(4)
+	box.set_corner_radius_all(34)
+	box.set_content_margin_all(10)
+	box.content_margin_left = 20
+	box.content_margin_right = 24
+	box.anti_aliasing = true
+	pill.add_theme_stylebox_override("panel", box)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill.add_child(row)
+	if next[0] != "":
+		var icon := TextureRect.new()
+		icon.texture = DOCK_ICONS["drill"] if next[0] == "drill" else POWER_ICONS[next[0]]
+		icon.custom_minimum_size = Vector2(52, 52)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(icon)
+	var label := Label.new()
+	label.text = next[1]
+	label.add_theme_font_override("font", banner.get_theme_font("font"))
+	label.add_theme_font_size_override("font_size", 25)
+	label.add_theme_color_override("font_color", Color.WHITE)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(label)
+	hud.add_child(pill)
+	pill.reset_size()
+	var space := board_space.get_global_rect()
+	pill.position = Vector2(space.get_center().x - pill.size.x / 2.0, space.position.y + 8.0)
+	pill.pivot_offset = pill.size / 2.0
+	pill.scale = Vector2.ONE * 0.6
+	pill.modulate.a = 0.0
+	var t := pill.create_tween()
+	t.tween_property(pill, "modulate:a", 1.0, 0.12)
+	t.parallel().tween_property(pill, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.tween_interval(2.2)
+	t.tween_property(pill, "modulate:a", 0.0, 0.25)
+	t.tween_callback(func() -> void:
+		pill.queue_free()
+		_next_caption())
 
 
 # --- Continue where you left off --------------------------------------------------------------------
@@ -1209,7 +1338,7 @@ func _crush_coaching() -> void:
 		GameData.seen_features["flyout_tip"] = true
 		GameData.save_game()
 		tip_label.text = "Flying out doesn't add to the crush count - CRUSH same colours!"
-		tip_label.add_theme_color_override("font_color", GOAL_DONE_COLOR)
+		tip_label.add_theme_color_override("font_color", GOAL_DONE_COLOR.lightened(0.35) if Look.is_dark() else GOAL_DONE_COLOR)
 		tip_label.visible = true
 		_pulse_crush_chip()
 	elif gained == 0 and left > 0 and spare <= 3 and not _crush_warned:
@@ -1258,11 +1387,24 @@ func _on_arrow_blocked(_arrow: ArrowPath) -> void:
 		_fail = "hearts"
 		playing = false
 		maze.input_enabled = false
-		await get_tree().create_timer(0.7).timeout
+		await get_tree().create_timer(0.35).timeout
+		_clear_words()
+		maze.show_last_bump()
+		await get_tree().create_timer(1.5).timeout  # time to see what was in the way
 		GameData.play_sfx("lose")
 		_record_result(false)
-		_show_result("Out of Hearts", _near_miss("That arrow was blocked!") + "\nThe retry will be a little gentler." + _charge_arrow(), false)
+		_show_result("Out of Hearts", _near_miss(_bump_reason(_arrow)) + _charge_arrow(), false)
 		GameSkin.dress(continue_button, "+1 Heart", GameSkin.VIDEO_TEX)
+
+
+## One plain sentence on why the last arrow was stopped.
+func _bump_reason(arrow: ArrowPath) -> String:
+	var other := maze.last_blocker
+	if other == arrow:
+		return "That arrow ran into itself."
+	if is_instance_valid(other) and is_instance_valid(arrow) and other.color_index != arrow.color_index:
+		return "It hit a DIFFERENT colour.\nOnly the same colour can be crushed!"
+	return "That arrow's way was blocked."
 
 
 ## Every arrow is gone. Normally that's the win; on a goal level with targets still
@@ -1304,6 +1446,8 @@ func _win() -> void:
 	clear_resume()
 	playing = false
 	_finishing = true
+	maze.quiet = true  # only the win words from here on
+	_captions.clear()
 	mascot.worried = false
 	mascot.react("win")
 	maze.input_enabled = false
@@ -1358,22 +1502,23 @@ func _on_won(bonus_hints: int) -> void:
 	GameData.add_coins(earned)
 	var power := 0
 	var info := {"stars": clampi(lives, 0, 3), "message": message, "coins": earned, "hints": bonus_hints,
-		"picture": _draw_picture}
+		"mosaic": maze.finished_picture()}
 	if _daily >= 0:
 		if GameData.complete_daily(_daily, lives):
 			power += 1
-		info.title = "Daily Challenge Done"
+		info.title = "Daily Challenge Complete"
 		info.next_text = "Calendar"
 	else:
 		GameData.complete_level(level, lives)
 		info.title = "Level %d Complete" % level
-		info.picture_name = PictureShapes.name_for(level)
+		info.picture_name = LevelArt.title(level) if _planned() else ""
 		info.note = _adaptation_note(_record_result(true))
 		info.next_text = "Next Level"
 		info.show_next = level < GameData.MAX_LEVELS
 		_pregenerate(level + 1)  # built while the win card is up
 	info.power = power
 	_open_victory(info)
+	AppReview.prepare()
 	# First win of the day grows the streak (after the stars have landed).
 	var streak_info := GameData.register_win()
 	if not streak_info.is_empty():
@@ -1446,7 +1591,8 @@ func _enter_level(tr: LevelTransition, n: int, first: bool = false) -> void:
 		if _daily < 0 and _held_tier >= LevelGenerator.Tier.HARD:
 			stamp = "HARD LEVEL" if _held_tier == LevelGenerator.Tier.HARD else "SUPER HARD"
 		var color: Color = RIBBON_COLORS[clampi(_held_tier, 0, 3)][0]
-		await tr.show_title(level_label.text, stamp, color, _briefing_sentence(_briefing_goals(), false))
+		await tr.show_title(level_label.text, stamp, color, ("Draw the %s!\n" % LevelArt.title(level) if _planned() else "") + _briefing_sentence(_briefing_goals(), false),
+			LevelArt.silhouette(level) if _planned() else null)
 	await tr.open()
 	_intro_hold = false
 	if _briefing:
@@ -1519,9 +1665,7 @@ func _on_power() -> void:
 func _on_booster(kind: String) -> void:
 	if not playing or _tut_blocks("power"):
 		return
-	if not GameData.booster_unlocked(kind):
-		_locked_power(kind)
-	elif _armed == kind:
+	if _armed == kind:
 		_set_armed("")
 	elif GameData.booster_count(kind) > 0:
 		GameData.play_sfx("charge")
@@ -1584,29 +1728,19 @@ func _on_hint() -> void:
 	if not playing or _tut_blocks("hint"):
 		return
 	if hints_left <= 0 and GameData.bonus_hints <= 0:
-		# The video earns a hint INTO the button (its badge shows 1); the player taps the
+		# A video or coins put a hint INTO the button (its badge shows 1); the player taps the
 		# button when they want it - nothing pops up on the board by itself.
 		if maze.hint_arrow() == null:
 			GameData.play_sfx("thud")
 			return
-		_rewarded("+1 Hint", func() -> void:
-			hints_left += 1
-			_save_dirty = true
-			_refresh_hud()
-			GameData.play_sfx("charge")
-			_show_banner("+1 HINT - TAP THE BULB!", GOAL_DONE_COLOR)
-			hint_button.pivot_offset = hint_button.size / 2.0
-			var tw := create_tween()
-			for i in 2:
-				tw.tween_property(hint_button, "scale", Vector2.ONE * 1.25, 0.14).set_trans(Tween.TRANS_BACK)
-				tw.tween_property(hint_button, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_SINE))
+		_offer_booster("hint")
 		return
 	var arrow := maze.hint_arrow()
 	if arrow:
 		if hints_left > 0:
 			hints_left -= 1
 		else:
-			GameData.bonus_hints -= 1  # from the streak hint bank
+			GameData.bonus_hints -= 1  # bought, or from a video
 			GameData.save_game()
 		hints_used += 1
 		GameData.play_sfx("hint")
@@ -1696,6 +1830,16 @@ func _on_next_level() -> void:
 	var at := Vector2(-1, -1)
 	if _victory:
 		at = _victory._next.get_global_rect().get_center()
+	if _switching:
+		return
+	if RatePopup.is_due():
+		_switching = true  # no second tap on Next, no Back meanwhile
+		AdManager.hide_win_banner()
+		var asked: bool = await AppReview.ask(self)
+		_switching = false
+		if asked:
+			_transition_to(level + 1, false, at)  # never stars and an ad in the same pause
+			return
 	_transition_to(level + 1, true, at)
 
 
@@ -1715,7 +1859,18 @@ func _open_options() -> void:
 	maze.input_enabled = false
 	var options := OptionsScreen.open(self, true)
 	options.restart_requested.connect(func() -> void: _leave_level(_play_level.bind(level)))
-	options.closed.connect(func() -> void: maze.input_enabled = playing)
+	options.closed.connect(func() -> void:
+		_apply_look()
+		maze.input_enabled = playing)
+
+
+## The screen mode or arrow thickness may have changed in Settings: the open level wears it.
+func _apply_look() -> void:
+	maze.restyle()
+	tip_label.add_theme_color_override("font_color", Look.c("tip"))
+	_dock_box.bg_color = Look.c("dock")
+	_dock_box.border_color = Look.c("dock_lip")
+	undo_button.get_parent().queue_redraw()
 
 
 # --- Quiver -----------------------------------------------------------------------------------------
@@ -1795,8 +1950,8 @@ func _goal_sum() -> Vector2i:
 
 func _goals_done() -> bool:
 	if _is_tutorial_level:
-		# Level 1 is played to the end: the lessons run, then the player clears the board.
-		return maze.arrows.is_empty()
+		# Same rule as every level; flying a partner out can't lose it, the board just runs empty.
+		return maze.arrows.is_empty() or maze.crushed >= _crush_goal
 	if _crush_goal > 0:
 		# Crush at least _crush_goal arrows; balloons, targets, crates... on the board must
 		# be done too. Then the flying fish carry off whatever is left (no clearing by hand).
@@ -1819,7 +1974,7 @@ func _arrows_chip_shown() -> bool:
 ## 0 = too few crushes on this board: the old "clear every arrow" rule applies.
 func _crush_goal_for(data: Dictionary) -> int:
 	if _is_tutorial_level:
-		return 2  # the one crush pair the lesson shows
+		return LevelGenerator.TUTORIAL_CRUSH
 	if data.has("crush_goal"):
 		# Brain Engine: set from how the bots played this board (LevelGenerator / BrainBots).
 		var stuck := _daily < 0 and GameData.needs_help(level)
@@ -1860,7 +2015,7 @@ func _introduce_new_piece(data: Dictionary) -> String:
 			if not _briefing:
 				_show_banner(FEATURE_INTROS[kind][0], GOAL_DONE_COLOR)
 			tip_label.text = FEATURE_INTROS[kind][1]
-			tip_label.add_theme_color_override("font_color", GOAL_DONE_COLOR)
+			tip_label.add_theme_color_override("font_color", GOAL_DONE_COLOR.lightened(0.35) if Look.is_dark() else GOAL_DONE_COLOR)
 			tip_label.visible = true
 			return kind
 	return ""
@@ -2113,13 +2268,36 @@ func _small_popup(icon_path: String, title: String, message: String) -> Dictiona
 	return {"col": col, "close": close, "font": heavy}
 
 
+## A picture level (LevelArt): the screen says what the arrows draw.
+func _planned() -> bool:
+	return _daily < 0 and not _is_tutorial_level and LevelArt.has(level)
+
+
+## A new kind of limit is explained on this level (only if the level really has it).
+func _tip_due() -> bool:
+	return _daily < 0 and GOAL_TIPS.has(level) and (has_moves or has_clock) \
+		and (level != 17 or (has_moves and has_clock))
+
+
+## The goal card only stops the player when it has something to tell: the first levels, a new
+## rule or piece, a hard level, a daily, or a player who is stuck (a booster can help there).
+## Otherwise the curtain's title and the header say it all and the level simply starts.
+func _card_needed(tier: int) -> bool:
+	return _daily >= 0 or level <= 5 or _new_piece != "" or _tip_due() \
+		or tier >= LevelGenerator.Tier.HARD or GameData.needs_help(level)
+
+
 ## Goal card before a level starts (like Candy Crush): what to do in one sentence, a chip
 ## per goal with its count, the move / time limit, a NEW! note for a piece seen for the
 ## first time, and PLAY. The board and the clock wait until PLAY.
 func _show_briefing(tier: int) -> void:
+	if not _card_needed(tier):
+		_clock_delay = 3.0  # a look at the board first, as the card used to give
+		_level_started()
+		return
 	var title := GameData.day_label(_daily) if _daily >= 0 else "Level %d" % level
 	var goals := _briefing_goals()
-	var pop := _small_popup("", title, _briefing_sentence(goals))
+	var pop := _small_popup("", title, ("Draw the %s!\n" % LevelArt.title(level) if _planned() else "") + _briefing_sentence(goals))
 	var col: VBoxContainer = pop.col
 	var font: Font = pop.font
 	(col.get_child(1) as Label).add_theme_color_override("font_color", GameSkin.VIOLET_DARK)
@@ -2128,6 +2306,9 @@ func _show_briefing(tier: int) -> void:
 		col.add_child(_briefing_pill("HARD LEVEL" if tier == LevelGenerator.Tier.HARD else "SUPER HARD",
 			TIER_COLORS[tier][1], Color.WHITE, font))
 		col.move_child(col.get_child(col.get_child_count() - 1), 0)
+
+	if level <= 4 and _daily < 0:
+		col.add_child(CrushDemo.new())
 
 	# One chip per goal: the icon in a lilac disc, the count under it.
 	var row := HBoxContainer.new()
@@ -2165,7 +2346,7 @@ func _show_briefing(tier: int) -> void:
 		row.add_child(chip)
 
 	# The limit: moves, clock, both - or none.
-	var limit := "NO MOVE LIMIT"
+	var limit := ""
 	var s := maxi(ceili(time_left), 0)
 	var clock := "%d:%02d" % [s / 60, s % 60]
 	if has_moves and has_clock:
@@ -2175,7 +2356,8 @@ func _show_briefing(tier: int) -> void:
 	elif has_clock:
 		limit = "TIME  %s" % clock
 	var limit_color := BOTH_COLOR if (has_moves and has_clock) else (MOVES_COLOR if has_moves else (TIME_COLOR if has_clock else Color("#8b8aa6")))
-	col.add_child(_briefing_pill(limit, limit_color, Color.WHITE, font))
+	if limit != "":
+		col.add_child(_briefing_pill(limit, limit_color, Color.WHITE, font))
 
 	# A piece the player has never seen: what it does.
 	if _new_piece != "":
@@ -2201,7 +2383,8 @@ func _show_briefing(tier: int) -> void:
 		col.add_child(note)
 
 	_picked_boosters.clear()
-	if _daily < 0 and not _is_tutorial_level:
+	var on_show := GameData.BOOSTERS.filter(GameData.booster_shown)
+	if _daily < 0 and not _is_tutorial_level and not on_show.is_empty():
 		var pick_title := Label.new()
 		pick_title.text = "Start with a booster:"
 		pick_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2213,7 +2396,7 @@ func _show_briefing(tier: int) -> void:
 		picks.alignment = BoxContainer.ALIGNMENT_CENTER
 		picks.add_theme_constant_override("separation", 16)
 		col.add_child(picks)
-		for kind: String in GameData.BOOSTERS:
+		for kind: String in on_show:
 			picks.add_child(_booster_bubble(kind, font))
 
 	var play := _popup_button(col, "PLAY", "", Color("#22c55e"), Color("#15803d"), Color.WHITE, font, 104.0)
@@ -2258,7 +2441,7 @@ func _stagger_in(col: VBoxContainer, play: Button) -> void:
 
 ## One booster on the goal card (Candy Crush style): a round bubble with the power's
 ## art and how many you have. Tap to take it into the level (it starts as a special
-## arrow on the board). None left: buy one with coins. Locked: "Unlocks at level N".
+## arrow on the board). None left: buy one with coins.
 func _booster_bubble(kind: String, font: Font) -> Control:
 	var holder := Control.new()
 	holder.custom_minimum_size = Vector2(100, 100)
@@ -2288,30 +2471,25 @@ func _booster_bubble(kind: String, font: Font) -> Control:
 	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(badge)
 	var refresh := func() -> void:
-		var unlocked := GameData.booster_unlocked(kind)
 		var picked := _picked_boosters.has(kind)
 		var have := GameData.booster_count(kind)
 		var box := StyleBoxFlat.new()
 		box.set_corner_radius_all(50)
 		box.anti_aliasing = true
-		box.bg_color = Color("#e0f2fe") if unlocked else Color("#e5e7eb")
+		box.bg_color = Color("#e0f2fe")
 		box.set_border_width_all(6 if picked else 3)
 		box.border_width_bottom = 8 if picked else 6
-		box.border_color = Color("#22c55e") if picked else Color("#7dd3fc") if unlocked else Color("#9ca3af")
+		box.border_color = Color("#22c55e") if picked else Color("#7dd3fc")
 		box.shadow_color = Color(0.05, 0.0, 0.2, 0.25)
 		box.shadow_size = 6
 		box.shadow_offset = Vector2(0, 3)
 		disc.add_theme_stylebox_override("panel", box)
-		icon.modulate = Color.WHITE if unlocked else Color(0.55, 0.55, 0.6, 0.7)
 		var tag := StyleBoxFlat.new()
 		tag.set_corner_radius_all(18)
 		tag.anti_aliasing = true
 		tag.set_border_width_all(3)
 		tag.border_color = Color.WHITE
-		if not unlocked:
-			badge.text = "Lv%d" % int(GameData.BOOSTER_UNLOCK[kind])
-			tag.bg_color = Color("#6b7280")
-		elif picked:
+		if picked:
 			badge.text = "✓"
 			tag.bg_color = Color("#16a34a")
 		elif have > 0:
@@ -2326,9 +2504,7 @@ func _booster_bubble(kind: String, font: Font) -> Control:
 		if not (e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT):
 			return
 		GameData.play_sfx("tap")
-		if not GameData.booster_unlocked(kind):
-			_bubble_tip(holder, "Unlocks at level %d" % int(GameData.BOOSTER_UNLOCK[kind]), font)
-		elif _picked_boosters.has(kind):
+		if _picked_boosters.has(kind):
 			_picked_boosters.erase(kind)
 		elif GameData.booster_count(kind) > 0:
 			_picked_boosters[kind] = true
@@ -2404,7 +2580,7 @@ func _apply_picked_boosters() -> void:
 ## "How to make it" card the first time a special arrow appears (Candy Crush's Wrapped
 ## Candy screen): small arrows light up one by one, rush together and turn into the
 ## special arrow with a burst; the card says how many arrows in one tap make it.
-func _special_showcase(kind: String) -> void:
+func _special_showcase(kind: String, arrow: ArrowPath) -> void:
 	maze.input_enabled = false
 	var font: Font = banner.get_theme_font("font")
 	var layer := CanvasLayer.new()
@@ -2443,7 +2619,7 @@ func _special_showcase(kind: String) -> void:
 	var stage := Control.new()
 	stage.custom_minimum_size = Vector2(530, 250)
 	col.add_child(stage)
-	var tint := ArrowPath.ARROW_COLORS[GameData.BOOSTERS.find(kind) % 6]
+	var tint := ArrowPath.BASE_COLORS[GameData.BOOSTERS.find(kind) % 6]
 	var gap := minf(92.0, 480.0 / n)
 	var start_x := 265.0 - gap * (n - 1) / 2.0
 	var pieces: Array[TextureRect] = []
@@ -2512,10 +2688,15 @@ func _special_showcase(kind: String) -> void:
 	how.text = "[center]Clear [b]%d arrows[/b] in ONE tap to make it.\n%s![/center]" % [n, GameData.BOOSTER_INFO[kind]]
 	col.add_child(how)
 	var ok := _popup_button(col, "GOT IT!", "", Color("#22c55e"), Color("#15803d"), Color.WHITE, font, 96.0)
+	var arrow_id := arrow.get_instance_id()  # the arrow itself may be gone by the time OK is tapped
 	ok.pressed.connect(func() -> void:
 		GameData.play_sfx("tap")
 		layer.queue_free()
-		maze.input_enabled = playing)
+		maze.input_enabled = playing
+		var made := instance_from_id(arrow_id) as ArrowPath
+		if playing and made and maze.arrows.has(made):
+			maze.show_hint(made)  # and here it is, on the board
+			_caption("find_" + kind, kind, "Here it is - tap it!"))
 	panel.resized.connect(func() -> void: panel.pivot_offset = panel.size / 2.0)
 	panel.scale = Vector2.ONE * 0.8
 	create_tween().tween_property(panel, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -2574,7 +2755,7 @@ func _briefing_sentence(goals: Array, with_bonus: bool = true) -> String:
 		if not with_bonus:
 			return "Crush %d arrows" % n
 		if goals.size() == 1:
-			return main + "\nSame colours crush - flying out doesn't add to it."
+			return main + "\nShoot an arrow into one of the SAME colour."
 		var rest := _briefing_sentence(goals.slice(1))
 		return main + "\nAnd " + rest.substr(0, 1).to_lower() + rest.substr(1)
 	var parts: Array[String] = []
@@ -2620,16 +2801,6 @@ func _offer_ad(title: String, message: String, reward: String, on_reward: Callab
 	watch.pressed.connect(func() -> void:
 		close.call()
 		_rewarded(reward, on_reward))
-
-
-## A power the player hasn't reached yet: when it unlocks, and that's all.
-func _locked_power(kind: String) -> void:
-	GameData.play_sfx("tap")
-	var icon: String = "res://icons/bolt.svg" if kind == "drill" else BOOSTER_ICONS[kind]
-	var pop := _small_popup(icon, GameData.BOOSTER_NAMES[kind],
-		"%s\n\nUnlocks at level %d - keep going!" % [GameData.BOOSTER_INFO[kind], int(GameData.BOOSTER_UNLOCK[kind])])
-	var ok := _popup_button(pop.col, "OK", "", Color("#ede9fe"), GameSkin.CARD_LIP, GameSkin.VIOLET, pop.font, 88.0)
-	ok.pressed.connect(pop.close)
 
 
 ## A power just unlocked: a celebration popup, the free ones go into stock, and
@@ -2819,10 +2990,10 @@ func _power_card(kind: String) -> void:
 
 
 ## A booster ran out: one more for a video, or for coins - right here, no shop.
-## Either way it comes back armed, ready to use on the next tap.
+## Either way it comes back armed, ready to use on the next tap (a hint goes into the bulb).
 func _offer_booster(kind: String) -> void:
 	GameData.play_sfx("tap")
-	var icon: String = "res://icons/bolt.svg" if kind == "drill" else BOOSTER_ICONS[kind]
+	var icon: String = {"drill": "res://icons/bolt.svg", "hint": "res://icons/hint.svg"}.get(kind, BOOSTER_ICONS.get(kind, ""))
 	var pop := _small_popup(icon, GameData.BOOSTER_NAMES[kind], GameData.BOOSTER_INFO[kind])
 	var close: Callable = pop.close
 	var price := GameData.price_of(kind)
@@ -2830,7 +3001,7 @@ func _offer_booster(kind: String) -> void:
 		Color("#22c55e"), Color("#15803d"), Color.WHITE, pop.font)
 	var buy := _popup_button(pop.col, "Buy", "", GameSkin.GOLD, GameSkin.GOLD_LIP, GameSkin.GOLD_TEXT, pop.font, 92.0, price)
 	var have := Label.new()
-	have.text = "You have %d coins" % GameData.coins
+	have.text = "You have %d coins. Next one today: %d" % [GameData.coins, price * 2]
 	have.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	have.add_theme_font_override("font", pop.font)
 	have.add_theme_font_size_override("font_size", 22)
@@ -2843,6 +3014,11 @@ func _offer_booster(kind: String) -> void:
 	no.pressed.connect(close)
 	var give := func() -> void:
 		GameData.play_sfx("charge")
+		if kind == "hint":
+			_refresh_hud()
+			_show_banner("+1 HINT!", GOAL_DONE_COLOR)
+			_bounce_key(hint_button)
+			return
 		_set_armed(kind)
 		if kind == "drill":
 			helper_used.emit("power")
@@ -2882,30 +3058,14 @@ func _refresh_hud() -> void:
 	_set_badge(undo_badge, undos_left)
 	undo_button.disabled = maze.history.is_empty()
 	_set_booster_badge(power_badge, GameData.power_charges)
-	if GameData.booster_unlocked("drill"):
-		power_button.self_modulate = Color.WHITE
-	else:
-		# Super Power is taught on level 5: until then a faded key with a grey "Lv 5".
-		power_button.self_modulate = Color(1, 1, 1, 0.4)
-		power_badge.visible = true
-		power_badge.text = "Lv %d" % int(GameData.BOOSTER_UNLOCK["drill"])
-		var ps := _ad_badge_style()
-		ps.bg_color = Color("#8b8aa6")
-		power_badge.add_theme_stylebox_override("normal", ps)
+	# The dock grows with the player: a key is there once it is unlocked, never as a locked tease.
+	undo_button.visible = GameData.unlocked_level >= GameData.UNDO_UNLOCK
+	hint_button.visible = GameData.unlocked_level >= GameData.HINT_UNLOCK
+	power_button.visible = GameData.booster_shown("drill")
 	for kind: String in BOOSTER_ICONS:
 		var b: Button = _booster_buttons[kind]
-		var badge: Label = b.get_meta("badge")
-		if GameData.booster_unlocked(kind):
-			b.self_modulate = Color.WHITE
-			_set_booster_badge(badge, GameData.booster_count(kind))
-		else:
-			# Locked: a faded button (the tag stays crisp) with a grey "Lv 8" - a peek at what's coming.
-			b.self_modulate = Color(1, 1, 1, 0.4)
-			badge.visible = true
-			badge.text = "Lv %d" % int(GameData.BOOSTER_UNLOCK[kind])
-			var s := _ad_badge_style()
-			s.bg_color = Color("#8b8aa6")
-			badge.add_theme_stylebox_override("normal", s)
+		b.visible = GameData.booster_shown(kind)
+		_set_booster_badge(b.get_meta("badge"), GameData.booster_count(kind))
 	power_button.progress = float(streak) / STREAK_FOR_POWER
 	power_button.disabled = false
 	_set_badge(hint_badge, hints_left + GameData.bonus_hints)
@@ -3010,9 +3170,9 @@ func _setup_goal(data: Dictionary, tier: int) -> void:
 		_show_banner("%d MOVES" % moves_left, MOVES_COLOR)
 	elif has_clock:
 		_show_banner("BEAT THE CLOCK", TIME_COLOR)
-	if GOAL_TIPS.has(level) and (has_moves or has_clock):
+	if _tip_due():
 		tip_label.text = GOAL_TIPS[level]
-		tip_label.add_theme_color_override("font_color", BOTH_COLOR if both else (MOVES_COLOR if has_moves else TIME_COLOR))
+		tip_label.add_theme_color_override("font_color", Look.c("tip") if both or Look.is_dark() else (MOVES_COLOR if has_moves else TIME_COLOR))
 		tip_label.visible = true
 
 
@@ -3089,8 +3249,17 @@ func _process(delta: float) -> void:
 	# Save once the tap has fully played out (never half-way through a chain).
 	if _save_dirty and playing and not _finishing and maze.is_settled():
 		_write_resume()
+	# Levels 1-2, before there is a hint key: whoever stops tapping is simply shown an arrow.
+	if playing and maze.input_enabled and _daily < 0 and level <= 2 and not _lesson_busy \
+			and not _briefing and not _paused_card and not _away:
+		_idle += delta
+		if _idle > 6.0:
+			_idle = 0.0
+			var next := maze.hint_arrow()
+			if next:
+				maze.show_hint(next)
 	# Hint lesson: a player on an early level who hasn't tapped for a while is stuck.
-	if playing and maze.input_enabled and not _lesson_busy and level >= 3 and level <= 8 \
+	elif playing and maze.input_enabled and not _lesson_busy and level >= 3 and level <= 8 \
 			and not _paused_card and not _away:
 		_idle += delta
 		if _idle > 8.0:
@@ -3166,7 +3335,9 @@ func _style_badge(tier: int) -> void:
 ## A banner drawn in Affinity (FINAL VOLLEY! / ALL GOALS DONE! / VICTORY!): it slams in
 ## with a tilt, holds, then fades - same timing as the text banners.
 func _show_banner_image(tex: Texture2D, width: float = 560.0) -> void:
+	_clear_words()
 	var r := TextureRect.new()
+	r.add_to_group("big_word")
 	r.texture = tex
 	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -3191,10 +3362,20 @@ func _show_banner_image(tex: Texture2D, width: float = 560.0) -> void:
 	t.tween_callback(r.queue_free)
 
 
+## One big word at a time: whatever is still up makes room for the next one.
+func _clear_words() -> void:
+	if _banner_tween:
+		_banner_tween.kill()
+	banner.hide()
+	for word in get_tree().get_nodes_in_group("big_word"):
+		word.queue_free()
+
+
 func _show_banner(text: String, color: Color) -> void:
 	if _briefing:
 		_held_banners.append([text, color])  # shown once the goal card's PLAY is pressed
 		return
+	_clear_words()
 	banner.text = text
 	banner.add_theme_color_override("font_color", color)
 	banner.pivot_offset = banner.size / 2
@@ -3203,6 +3384,7 @@ func _show_banner(text: String, color: Color) -> void:
 	banner.scale = Vector2.ONE * 0.4
 	banner.rotation = -0.12
 	var t := create_tween()
+	_banner_tween = t
 	t.tween_property(banner, "modulate:a", 1.0, 0.12)
 	t.parallel().tween_property(banner, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	t.parallel().tween_property(banner, "rotation", 0.0, 0.45).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
@@ -3224,6 +3406,7 @@ func _on_zoomed() -> void:
 func _float_text(text: String, color: Color, at: Vector2) -> void:
 	var label := Label.new()
 	label.text = text
+	label.add_to_group("big_word")
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_font_override("font", banner.get_theme_font("font"))
 	label.add_theme_font_size_override("font_size", 46 if text.length() < 12 else 40)
@@ -3238,7 +3421,7 @@ func _float_text(text: String, color: Color, at: Vector2) -> void:
 	label.pivot_offset = label.size / 2.0
 	label.scale = Vector2.ONE * 0.4
 	label.rotation = randf_range(-0.12, 0.12)
-	var t := create_tween()
+	var t := label.create_tween()
 	t.tween_property(label, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	t.parallel().tween_property(label, "rotation", 0.0, 0.4).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
 	t.parallel().tween_property(label, "position:y", label.position.y - 90.0, 1.0).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)

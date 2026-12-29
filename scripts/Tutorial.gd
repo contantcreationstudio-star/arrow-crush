@@ -2,7 +2,7 @@ class_name Tutorial
 extends CanvasLayer
 ## Guided lessons, spread out so a new player learns one thing at a time:
 ##   run()           level 1 (hand-made board, LevelGenerator.tutorial_level): tap to launch,
-##                   same-colour crush, pop every balloon - then the player finishes the level.
+##                   same-colour crush, the goal number - then the player finishes the level.
 ##   lesson("bump")  level 2: a different colour in the way costs a heart.
 ##   lesson("hint")  level 3+, when the player gets stuck: the bulb shows a safe arrow.
 ##   lesson("power") level 5: Super Power smashes through a lane.
@@ -379,10 +379,10 @@ func run() -> void:
 	await _arrow_step(_arrow_at("free"), "[b]Tap[/b] the glowing arrow.\nIt flies out the way it [b]points[/b]!", "exit", false, "sweet")
 	if _skipped: return
 	_lesson_head(2, "Crush!")
-	await _arrow_step(_arrow_at("crush"), "[b]Same colour[/b] in the way?\nTap it and they [color=#7c3aed][b]CRUSH![/b][/color] That's your goal!", "first")  # the board shows its own CRUSH! art
+	await _arrow_step(_arrow_at("crush"), "[b]Same colour[/b] in the way?\nTap it and both [color=#7c3aed][b]CRUSH![/b][/color]", "first")  # the board shows its own CRUSH! art
 	if _skipped: return
-	_lesson_head(3, "Pop to win", "wow")
-	await _info_step(_balloons_focus(), "Arrows [color=#e11d48][b]POP[/b][/color] balloons next to them or in their path.\n[color=#059669][b]Crush, pop every balloon and clear the board to win![/b][/color]")
+	_lesson_head(3, "How to win", "wow")
+	await _info_step({"rect": _game.goal_row.get_global_rect()}, "This is how many arrows are left to [color=#7c3aed][b]CRUSH[/b][/color].\n[color=#059669][b]Bring it to 0 and you win![/b][/color]")
 	if _skipped: return
 	_end()
 
@@ -395,12 +395,12 @@ func lesson(kind: String, arrow: ArrowPath = null) -> void:
 			var a := _find_bump_arrow()
 			if a:
 				_lesson_head(0, "Watch out", "worried")
-				await _info_step(_focus(a, "first"), "A [b]different colour[/b] in the way = [color=#e11d48][b]BUMP[/b][/color].\nYou lose a heart!")
+				await _info_step(_focus(a, "first"), "A [b]different colour[/b] in the way = [color=#e11d48][b]BUMP[/b][/color].\nYou lose a heart - clear it first!")
 		"hint":
 			_lesson_head(0, "Stuck?")
 			await _button_step(_game.hint_button, "hint", "Tap the [b]bulb[/b] for a free hint!")
 			if _skipped: return
-			await _info_step({"rect": _game.hint_button.get_global_rect()}, "The [b]glowing arrow[/b] is safe to tap.\nMore hints? Watch a short video.", true)
+			await _info_step({"rect": _game.hint_button.get_global_rect()}, "The [b]glowing arrow[/b] is safe to tap.\nNeed more? Use coins or a short video.", true)
 		"power":
 			var a := _find_power_arrow()
 			if a:
@@ -602,7 +602,7 @@ func _place_bubble(hole: Rect2, near_button: bool) -> void:
 	var h := _bubble.size.y
 	var x := (view.x - _bubble.size.x) / 2.0
 	var top_y := 70.0 + GameData.safe_insets().x                         # below Skip
-	var bottom_y: float = _game.undo_button.get_global_rect().position.y - h - 20.0
+	var bottom_y: float = (_game.undo_button.get_parent() as Control).get_global_rect().position.y - h - 20.0
 	var y: float
 	if hole.size == Vector2.ZERO:
 		y = (view.y - h) / 2.0
@@ -647,17 +647,6 @@ func _hide_bubble() -> void:
 	_dim.hole = Rect2()
 	_dim.lane_a = Vector2.ZERO
 	_dim.lane_b = Vector2.ZERO
-
-
-## Spotlight around every balloon still on the board.
-func _balloons_focus() -> Dictionary:
-	var xf := _maze.get_global_transform_with_canvas()
-	var rect := Rect2()
-	for c: Vector2i in _maze.balloons:
-		var cell := Rect2(xf * (Vector2(c) * MazeBoard.CELL), Vector2.ZERO) \
-			.expand(xf * ((Vector2(c) + Vector2.ONE) * MazeBoard.CELL))
-		rect = cell if rect.size == Vector2.ZERO else rect.merge(cell)
-	return {"rect": rect} if rect.size != Vector2.ZERO else {}
 
 
 func _arrow_at(key: String) -> ArrowPath:

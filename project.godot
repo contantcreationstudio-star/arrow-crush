@@ -26,6 +26,8 @@ config/icon="res://icon.png"
 
 GameData="*res://scripts/GameData.gd"
 AdManager="*res://scripts/AdManager.gd"
+AppUpdater="*res://scripts/AppUpdater.gd"
+AppReview="*res://scripts/AppReview.gd"
 
 [display]
 
@@ -39,7 +41,7 @@ window/handheld/orientation=1
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/godot_mcp/plugin.cfg", "res://addons/admob/plugin.cfg")
+enabled=PackedStringArray("res://addons/godot_mcp/plugin.cfg", "res://addons/admob/plugin.cfg", "res://addons/play_update/plugin.cfg")
 
 [gui]
 

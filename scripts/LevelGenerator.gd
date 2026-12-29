@@ -12,6 +12,9 @@ extends RefCounted
 ## for high difficulty that means very few free arrows at the start and long
 ## chains of "this must go before that".
 
+## Longest arrow of a picture level: easiest .. hardest.
+const ART_LEN := Vector2(24.0, 14.0)
+
 enum Tier { EASY, NORMAL, HARD, SUPER_HARD }
 
 const TIER_NAMES: Array[String] = ["Easy", "Normal", "Hard", "Super Hard"]
@@ -29,13 +32,12 @@ static func tier_for_difficulty(d: float) -> Tier:
 	return Tier.SUPER_HARD
 
 
-## Hand-made first level for the tutorial: every lesson is guaranteed to be on the board.
-##   A free arrow (escape), a same-colour pair (crush), a different-colour pair (bump
-##   warning) and an arrow with two arrows in its lane (Super Power demo).
+## Hand-made first level for the tutorial. Won like every other level: by crushing.
+##   A flies out (tap to launch), B hits C (crush); then the player goes on alone with
+##   D into E, and F into H once the orange O in between is out of the way.
 ## TUTORIAL_CELLS names the head cell of each arrow the tutorial points at.
-const TUTORIAL_CELLS := {
-	"free": Vector2i(3, 0), "crush": Vector2i(0, 2), "bump": Vector2i(4, 6), "power": Vector2i(3, 4),
-}
+const TUTORIAL_CELLS := {"free": Vector2i(3, 0), "crush": Vector2i(0, 2)}
+const TUTORIAL_CRUSH := 6
 
 static func tutorial_level() -> Dictionary:
 	var cols := 6
@@ -51,20 +53,18 @@ static func tutorial_level() -> Dictionary:
 		typed.assign(cells)
 		arrows.append(typed)
 		colors.append(color)
-	add.call([Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0)], 1)                # A: free, slides right
+	add.call([Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0)], 1)                # A: free, flies right
 	add.call([Vector2i(0, 1), Vector2i(0, 2)], 0)                                # B: points down into C
 	add.call([Vector2i(1, 4), Vector2i(0, 4)], 0)                                # C: same colour as B
-	add.call([Vector2i(3, 6), Vector2i(4, 6)], 2)                                # D: blocked by E (other colour)
-	add.call([Vector2i(5, 6), Vector2i(5, 5), Vector2i(5, 4)], 3)                # E: free, goes up
-	add.call([Vector2i(3, 5), Vector2i(3, 4)], 4)                                # G: power demo, goes up
-	add.call([Vector2i(2, 3), Vector2i(3, 3), Vector2i(4, 3)], 2)                # H: in G's lane
-	add.call([Vector2i(4, 1), Vector2i(3, 1), Vector2i(2, 1)], 3)                # I: in G's lane
+	add.call([Vector2i(0, 6), Vector2i(1, 6)], 2)                                # D: points right into E
+	add.call([Vector2i(3, 5), Vector2i(3, 6)], 2)                                # E: same colour as D
+	add.call([Vector2i(2, 2), Vector2i(3, 2)], 4)                                # F: O is in its way to H
+	add.call([Vector2i(4, 3), Vector2i(4, 2), Vector2i(4, 1)], 3)                # O: free, flies up
+	add.call([Vector2i(5, 1), Vector2i(5, 2), Vector2i(5, 3)], 4)                # H: same colour as F
 	return {
 		"cols": cols, "rows": rows, "mask": mask, "shape": "rect",
 		"tier": Tier.EASY, "difficulty": 0.0,
-		"arrows": arrows, "colors": colors, "free_at_start": 4, "depth": 3,
-		# Balloons: A pops the first on its way out, B (crush) the second, C/G/H the third.
-		"balloons": {Vector2i(4, 0): 1, Vector2i(1, 2): 1, Vector2i(2, 4): 1},
+		"arrows": arrows, "colors": colors, "free_at_start": 5, "depth": 2,
 	}
 
 
@@ -79,7 +79,7 @@ static func daily_level(day: int) -> Dictionary:
 ## Board pieces a level gets, by level number. Each one is introduced alone on a few
 ## levels of its own, then mixed into later levels. Every level has a CRUSH goal; the
 ## board pieces below are goals too - the level is won when all of them are done:
-##   balloons (from 1)  - short arrows are carved out and replaced by balloons; arrows
+##   balloons (from 4)  - short arrows are carved out and replaced by balloons; arrows
 ##                        pop a balloon when they leave next to it or fly through it.
 ##   targets (from 12)  - bullseyes just outside the shape; an escaping arrow whose lane
 ##                        passes one hits it.
@@ -90,9 +90,9 @@ static func daily_level(day: int) -> Dictionary:
 ##   wind     - share of arrows drawn as long wavy snakes (a little from level 2, most from 101)
 ##   jackpots - planted same-colour lines that crush in one big chain (from level 5)
 ##   prisms   - prism arrows: any colour crushes them, the chain goes on in their colour (from 7)
-##   creep    - cells an arrow slides forward into a gap a move left (1 from level 2, up to 3)
+##   creep    - cells an arrow slides forward into a gap a move left (1 from level 6, up to 3)
 static func features_for(level: int) -> Dictionary:
-	var f := _board_features(level)
+	var f: Dictionary = LevelPlan.features(level) if LevelPlan.has(level) else _board_features(level)
 	f.merge(_chain_touches(level))
 	if level > 110:
 		f.merge(_late_world(level), true)
@@ -163,9 +163,10 @@ static func _chain_touches(level: int) -> Dictionary:
 	if level <= 1:
 		return f
 	if level <= 100:
-		f.creep = 1 if level < 30 else (2 if level < 70 else 2 + int(level % 3 == 0))
+		if level >= 6:
+			f.creep = 1 if level < 30 else (2 if level < 70 else 2 + int(level % 3 == 0))
 		f.wind = lerpf(0.12, 0.35, (level - 2) / 98.0)
-		if level >= 5:
+		if level >= 3:
 			f.jackpots = 1 + int(level >= 60 and level % 4 == 0)
 			f.jackpot_len = 3 if level < 30 else (4 if level < 70 else 5)
 		if level in [7, 8]:
@@ -185,8 +186,10 @@ static func _chain_touches(level: int) -> Dictionary:
 static func _board_features(level: int) -> Dictionary:
 	var f := {}
 	# Each new piece gets a few levels of its own first.
-	if level in [3, 4]:
-		return {"color_order": true}
+	# Levels 2-8 bring one idea each: 2 a wrong colour bumps, 3 chains, 4 balloons, 5 the
+	# drill and a move limit, 6 arrows on the move, 7 prism, 8 the bomb.
+	if level in [1, 2, 3, 5, 7]:
+		return {}
 	if level in [9, 10, 11]:
 		return {"crates": 2 + level - 9, "crate_layers": 1}
 	if level in [12, 13]:
@@ -253,13 +256,16 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 		cols = clampi(roundi(lerpf(13.0, float(MAX_COLS), d)), 13, MAX_COLS)  # long snakes need room
 	# Every level gets its own outline that no other level uses (see ShapeFactory). A
 	# picture needs a board wide enough to stay recognisable (its min_cols).
-	var recipe := ShapeFactory.recipe_for(level)
+	var art := LevelArt.board(level) if LevelArt.has(level) else {}
+	var recipe := ShapeFactory.recipe_for(level) if art.is_empty() else {}
 	if recipe.has("min_cols"):
 		# Pictures read best with room: never below 12 cells (14 after the first worlds).
+		# The first levels stay small instead: few, big arrows while the rule is still new.
 		var room := 12 if level < 20 else 14
-		cols = clampi(maxi(cols, maxi(int(recipe.min_cols), room)), 8, MAX_COLS)
+		if level > 4:
+			cols = clampi(maxi(cols, maxi(int(recipe.min_cols), room)), 8, MAX_COLS)
 	# What kind of board this level is (LevelDirector): huge spiral arrows, packed, or normal.
-	var plan := LevelDirector.plan_for(level)
+	var plan := LevelDirector.plan_for(level) if art.is_empty() else "normal"
 	if plan == "giant":
 		if LevelDirector.giant_board(level) and not recipe.has("bitmap"):
 			recipe = ArrowPatterns.giant_arrow_recipe(level)  # the board is one big arrow
@@ -270,7 +276,15 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 		cols = clampi(maxi(cols, 14 if level < 50 else 16), 8, MAX_COLS)  # a big, crowded board
 	var rows := roundi(cols * 1.15) + 1
 	var shape := "shape-%d" % level
-	var mask := _make_mask(recipe, cols, rows)
+	var mask := {}
+	if art.is_empty():
+		mask = _make_mask(recipe, cols, rows)
+	else:
+		# The level's own picture (LevelArt): its size is the board, its cells are the shape.
+		cols = art.cols
+		rows = art.rows
+		for c: Vector2i in art.zone:
+			mask[c] = true
 
 	# Fast tappers get more (shorter) arrows to scan; slow thinkers fewer, longer ones.
 	var min_len := 2 + roundi(d)
@@ -309,6 +323,11 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 		# instead of a few long snakes (down to 6 cells at the top).
 		max_len = mini(max_len, roundi(lerpf(float(max_len), 6.0, clampf((d - 0.5) * 2.5, 0.0, 1.0))))
 		min_len = mini(min_len, 2)
+	if not art.is_empty():
+		# Long arrows on easy pictures, more and shorter ones on hard ones; long enough
+		# to follow a part's outline.
+		min_len = roundi(lerpf(7.0, 4.0, d))
+		max_len = roundi(lerpf(ART_LEN.x, ART_LEN.y, d) - pace * 2.0)
 	var len_range := Vector2i(min_len, maxi(min_len + 1, max_len))
 	var candidates := roundi(lerpf(2.0, 8.0, d))
 	if harden_pre > 0.0:
@@ -317,6 +336,8 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 		candidates = maxi(candidates, 4)  # more tries, so a well-filled board can be picked
 	if plan != "normal":
 		candidates = maxi(candidates, 8 if plan == "giant" else 5)  # BoardCritic picks the best fit
+	if not art.is_empty():
+		candidates = 3  # the picture fixes most of the board; more tries only cost time
 	if plan == "giant" and d < 0.5:
 		candidates = 16  # easy giant levels: more tries to find one where the huge arrow must wait
 
@@ -330,7 +351,7 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 	var best_score := -INF
 	for k in candidates:
 		var rng := RandomNumberGenerator.new()
-		rng.seed = level * 1009 + k * 7 + roundi(d * 20.0) * 31 + 13
+		rng.seed = level * 1009 + k * 7 + roundi(d * 20.0) * 31 + 13 + LevelArt.tweak(level) * 7919
 		# Giant levels: the huge spirals go down first, while the board is still empty.
 		var spirals: Array = []
 		var edge_mask := mask
@@ -344,7 +365,7 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 					edge_mask.erase(c)
 		# The outline next (from level 2): the arrows themselves draw the picture's edge.
 		var outline: Array = []
-		if level >= 2:
+		if level >= 2 and art.is_empty():
 			var seg := Vector2i(clampi(len_range.y - 2, 4, 9), clampi(len_range.y + 3, 6, 14))
 			if dense > 0.0:  # shorter edge arrows too, so the outline doesn't eat the board
 				seg = Vector2i(clampi(seg.x - roundi(2.0 * dense), 3, 9), clampi(seg.y - roundi(6.0 * dense), 5, 14))
@@ -360,9 +381,12 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 			var sp := LevelDirector.spirals_for(level, cols, d)
 			spirals = ArrowPatterns.mega_spirals(mask, taken, sp.x, sp.y, sp.z, rng)
 		var pre := spirals + outline
-		var tiles := _tile(mask, len_range, rng, wind, pre)
+		var tiles := _tile(mask, len_range, rng, wind, pre) if art.is_empty() \
+			else LevelArt.tiles(art.zone, art.tones.size(), len_range, rng)
 		var cand_mirrors := _carve_mirrors(tiles, int(features.get("mirrors", 0)), rng)
 		_make_solvable(tiles, cols, rows, rng, cand_mirrors)
+		if not art.is_empty():
+			LevelArt.refill(tiles, art.zone, art.tones.size(), cols, rows, cand_mirrors, rng)
 		if plan != "normal":
 			ArrowPatterns.fill_gaps(tiles, mask, cols, rows, cand_mirrors, len_range.y + 2, rng)
 		var stats := _analyse(tiles, cols, rows, cand_mirrors)
@@ -401,11 +425,17 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 	rng2.seed = level * 4241 + 77
 	var arrows: Array = best.arrows
 	var mirrors: Dictionary = best.mirrors
+	if not art.is_empty():
+		# A small or thin picture gets fewer pieces, or they would hide it.
+		features = features.duplicate()
+		features["crates"] = mini(int(features.get("crates", 0)), ceili(mask.size() / 45.0))
+		features["balloons"] = mini(int(features.get("balloons", 0)), ceili(mask.size() / 45.0))
+		features["ice"] = mini(int(features.get("ice", 0)), ceili(mask.size() / 80.0))
 	# Crates first: balloons count their neighbouring arrows, so nothing may be carved after them.
 	var crates := _carve_crates(arrows, int(features.get("crates", 0)), int(features.get("crate_layers", 1)),
-		mirrors, {}, rng2)
+		mirrors, {}, rng2, not art.is_empty())
 	var balloons := _carve_balloons(arrows, int(features.get("balloons", 0)),
-		int(features.get("balloon_layers", 1)), mirrors, rng2)
+		int(features.get("balloon_layers", 1)), mirrors, rng2, not art.is_empty())
 	# Flip arrows change lanes, so they are settled before anything that reads lanes.
 	var flips := _pick_flips(arrows, int(features.get("flips", 0)), mirrors, cols, rows, rng2)
 	var targets := _pick_targets(arrows, mirrors, mask, cols, rows, int(features.get("targets", 0)), rng2)
@@ -542,14 +572,15 @@ static func generate(level: int, difficulty: float, style: Dictionary = {}, feat
 		"harden": harden, "jackpots": jackpots, "prisms": prisms, "wind": wind,
 		# Creep: light on the first levels (one cell, one wave), a longer ripple on hard mazes.
 		# Deep levels are a pure puzzle: nothing moves or crushes on its own (no creep, no magnet).
-		"creep": 0 if want_deep else int(features.get("creep", 0)),
+		"creep": 0 if want_deep or not art.is_empty() else int(features.get("creep", 0)),
 		"creep_waves": 1 if level < 8 else clampi(1 + roundi(d * 4.0), 1, 5),
 		# Magnet: an arrow facing a fresh gap slides over to a same-colour arrow and crushes it.
-		"magnet": level >= 2 and not want_deep,
+		"magnet": level >= 6 and not want_deep and art.is_empty(),  # with creep: level 6 explains both
 		"deep": want_deep,
 		# Deep levels: the planted traps [A, B, D, E] (Crush Brain counts dodged / fallen ones).
 		"traps": paint.get("traps", []) if want_deep else [],
 		# Picture levels: the picture itself, drawn as a soft silhouette behind the board.
+		"art": level if not art.is_empty() else 0,
 		"picture": {"bits": recipe.bitmap, "bw": recipe.bw, "bh": recipe.bh, "fit": recipe.fit} \
 			if recipe.has("bitmap") else {},
 		# Brain Engine (BrainBots): crushes on the planner's best line, the goal set from the
@@ -609,13 +640,19 @@ const DEEP_VARIANTS := 3
 static func _paint(arrows: Array, cols: int, rows: int, d: float, level: int, mirrors: Dictionary, harden: float,
 		features: Dictionary, golden: Array, busy0: Dictionary, seed: int, variant: int, traps: int = 0) -> Dictionary:
 	var colors := _assign_colors(arrows, cols, rows, d, level, mirrors, harden, variant)
+	var tones: Array = []  # picture levels: the colours each arrow may wear (its part's own)
+	if LevelArt.has(level):
+		var art := LevelArt.board(level)
+		var arng := RandomNumberGenerator.new()
+		arng.seed = level * 6271 + variant * 389
+		tones = LevelArt.color(arrows, colors, art, mirrors, arng, d, variant)
 	for i: int in golden:
 		colors[i] = GOLD  # its own colour: nothing ever crushes a golden arrow
 	var busy := busy0.duplicate()
 	var crng := RandomNumberGenerator.new()
 	crng.seed = level * 3301 + 41 + variant * 977
 	# Prisms first (they need an arrow on each side), then the jackpot lines around them.
-	var prisms := _plant_prisms(arrows, colors, int(features.get("prisms", 0)), busy, mirrors, cols, rows, crng)
+	var prisms := _plant_prisms(arrows, colors, int(features.get("prisms", 0)), busy, mirrors, cols, rows, crng, tones)
 	var first := _first_hits(arrows, cols, rows, mirrors)
 	for p: int in prisms:
 		busy[p] = true
@@ -623,7 +660,8 @@ static func _paint(arrows: Array, cols: int, rows: int, d: float, level: int, mi
 		for i in arrows.size():
 			if first[i] == p:
 				busy[i] = true
-	var jackpots := _plant_jackpots(arrows, colors, int(features.get("jackpots", 0)),
+	# (Pictures bring their own lines: neighbours in one part share its colour.)
+	var jackpots := _plant_jackpots(arrows, colors, int(features.get("jackpots", 0)) if tones.is_empty() else 0,
 		int(features.get("jackpot_len", 3)), busy, mirrors, cols, rows, crng)
 	for chain: Array in jackpots:
 		for i: int in chain:
@@ -632,12 +670,12 @@ static func _paint(arrows: Array, cols: int, rows: int, d: float, level: int, mi
 	if traps > 0:
 		var trng := RandomNumberGenerator.new()
 		trng.seed = level * 5153 + variant * 61
-		planted_traps = _plant_traps(arrows, colors, traps, busy, mirrors, cols, rows, trng)
+		planted_traps = _plant_traps(arrows, colors, traps, busy, mirrors, cols, rows, trng, tones)
 	var order := {}
 	if features.get("color_order", false):
 		var orng := RandomNumberGenerator.new()
 		orng.seed = seed + variant * 31
-		order = _color_order(colors, arrows, mirrors, cols, rows, orng, busy)
+		order = _color_order(colors, arrows, mirrors, cols, rows, orng, busy, tones)
 	return {"colors": colors, "prisms": prisms, "jackpots": jackpots, "order": order, "traps": planted_traps}
 
 
@@ -646,7 +684,7 @@ static func _paint(arrows: Array, cols: int, rows: int, d: float, level: int, mi
 ## Crush A->B at once and you get 2; fly D out first and A sets off A->B->E for 3.
 ## The crush-first player falls for it; a player who looks one move ahead does not.
 static func _plant_traps(arrows: Array, colors: Array, n: int, busy: Dictionary, mirrors: Dictionary,
-		cols: int, rows: int, rng: RandomNumberGenerator) -> Array:
+		cols: int, rows: int, rng: RandomNumberGenerator, tones: Array = []) -> Array:
 	var planted: Array = []
 	var palette := _palette_of(colors)
 	if palette.size() < 2:
@@ -694,6 +732,12 @@ static func _plant_traps(arrows: Array, colors: Array, n: int, busy: Dictionary,
 		if not ok:
 			continue
 		var c: int = colors[b]
+		if not tones.is_empty():
+			# Picture level: only colours these arrows' own parts have.
+			if not (tones[a].has(c) and tones[e].has(c)) or (colors[dd] == c and tones[dd].size() < 2):
+				continue
+			if colors[dd] == c:
+				colors[dd] = tones[dd][(tones[dd].find(c) + 1) % tones[dd].size()]
 		colors[a] = c
 		colors[e] = c
 		if colors[dd] == c:
@@ -1118,8 +1162,31 @@ static func _pick_links(arrows: Array, n: int, taken: Dictionary, mirrors: Dicti
 
 ## Carves `n` short arrows out and stacks wooden crates (1..max_layers) in their cells.
 ## Crates block lanes; an arrow shot into one knocks a layer off, so they never deadlock.
+## Picture levels have few short arrows to swap for a crate or balloon: the missing ones take
+## the last two cells of a long arrow instead (a shorter tail never blocks anything).
+static func _cut_tails(arrows: Array, picked: Array[int], n: int, apart: int, rng: RandomNumberGenerator) -> void:
+	var order: Array = range(arrows.size())
+	_shuffle(order, rng)
+	for i: int in order:
+		if picked.size() >= n:
+			return
+		if picked.has(i) or arrows[i].size() < 6:
+			continue
+		var tail: Array[Vector2i] = [arrows[i][0], arrows[i][1]]
+		var far := true
+		for j in picked:
+			var a: Vector2i = arrows[j][-1]
+			if absi(a.x - tail[1].x) + absi(a.y - tail[1].y) < apart:
+				far = false
+				break
+		if far:
+			arrows[i] = arrows[i].slice(2)
+			arrows.append(tail)
+			picked.append(arrows.size() - 1)
+
+
 static func _carve_crates(arrows: Array, n: int, max_layers: int, mirrors: Dictionary, taken: Dictionary,
-		rng: RandomNumberGenerator) -> Dictionary:
+		rng: RandomNumberGenerator, cut: bool = false) -> Dictionary:
 	var crates := {}
 	if n <= 0:
 		return crates
@@ -1140,6 +1207,8 @@ static func _carve_crates(arrows: Array, n: int, max_layers: int, mirrors: Dicti
 				far = false
 		if far:
 			picked.append(i)
+	if cut:
+		_cut_tails(arrows, picked, n, 3, rng)
 	picked.sort()
 	picked.reverse()
 	for i in picked:
@@ -1273,7 +1342,7 @@ static func _knock(boxes: Dictionary, c: Vector2i) -> void:
 ## start), and most of that colour's free arrows get another colour - so the order is
 ## earned by digging in and crushing, not by tapping the arrows on the edge.
 static func _color_order(colors: Array, arrows: Array, mirrors: Dictionary, cols: int, rows: int,
-		rng: RandomNumberGenerator, keep: Dictionary = {}) -> Dictionary:
+		rng: RandomNumberGenerator, keep: Dictionary = {}, tones: Array = []) -> Dictionary:
 	var round_of := _rounds(arrows, cols, rows, mirrors)
 	var counts := {}
 	var buried := {}
@@ -1285,6 +1354,11 @@ static func _color_order(colors: Array, arrows: Array, mirrors: Dictionary, cols
 		if round_of[i] > 0:
 			buried[c] = buried.get(c, 0) + 1
 	var best := -1
+	if not tones.is_empty():
+		# Picture level: a goal colour must not have a second tone the player could mix it up with.
+		for i in tones.size():
+			if tones[i].size() > 1:
+				counts.erase(colors[i])
 	for c: int in counts:
 		if best < 0 or buried.get(c, 0) > buried.get(best, 0) 				or (buried.get(c, 0) == buried.get(best, 0) and counts[c] > counts[best]):
 			best = c
@@ -1307,7 +1381,7 @@ static func _color_order(colors: Array, arrows: Array, mirrors: Dictionary, cols
 				break
 	var kept := 0
 	for i in colors.size():
-		if colors[i] != best or round_of[i] > 0:
+		if not tones.is_empty() or colors[i] != best or round_of[i] > 0:
 			continue
 		if keep.has(i):
 			continue  # part of a planted chain or prism: its colour is the point
@@ -1380,7 +1454,7 @@ static func _carve_mirrors(arrows: Array, n: int, rng: RandomNumberGenerator) ->
 ## pops one layer whenever a neighbouring arrow is removed, so it gets at most as many
 ## layers as it has neighbouring arrows: every balloon is sure to pop by the end.
 static func _carve_balloons(arrows: Array, n: int, max_layers: int, mirrors: Dictionary,
-		rng: RandomNumberGenerator) -> Dictionary:
+		rng: RandomNumberGenerator, cut: bool = false) -> Dictionary:
 	var balloons := {}
 	if n <= 0:
 		return balloons
@@ -1401,6 +1475,8 @@ static func _carve_balloons(arrows: Array, n: int, max_layers: int, mirrors: Dic
 				far = false
 		if far:
 			picked.append(i)
+	if cut:
+		_cut_tails(arrows, picked, n, 4, rng)
 	var free_cells: Array[Vector2i] = []
 	picked.sort()
 	picked.reverse()
@@ -1664,7 +1740,7 @@ static func _plant_jackpots(arrows: Array, colors: Array, n: int, max_len: int, 
 ## A gets another colour than P, B gets P's colour - so tapping A crushes the prism and the
 ## chain switches colour and carries on into B. Returns the prism arrows' indices.
 static func _plant_prisms(arrows: Array, colors: Array, n: int, busy: Dictionary,
-		mirrors: Dictionary, cols: int, rows: int, rng: RandomNumberGenerator) -> Array[int]:
+		mirrors: Dictionary, cols: int, rows: int, rng: RandomNumberGenerator, tones: Array = []) -> Array[int]:
 	var prisms: Array[int] = []
 	var palette := _palette_of(colors)
 	if n <= 0 or palette.size() < 2:
@@ -1692,6 +1768,8 @@ static func _plant_prisms(arrows: Array, colors: Array, n: int, busy: Dictionary
 				break
 		if a < 0:
 			continue
+		if not tones.is_empty() and (colors[b] != colors[p] or colors[a] == colors[p]):
+			continue  # picture level: only where the colours already fit
 		colors[b] = colors[p]
 		if colors[a] == colors[p]:
 			var step := 1 + rng.randi_range(0, palette.size() - 2)
@@ -2018,12 +2096,14 @@ static func _make_mask(recipe: Dictionary, cols: int, rows: int) -> Dictionary:
 enum Goal { FREE, MOVES, TIME, BOTH }
 
 ## What limits a level, so the challenge changes from level to level:
-## 1-10 learn (moves from 3, clock at 7 and 10). 11-20 mix moves / clock / both. From 21
+## 1-10 learn (moves from 5; the first clock is level 10, on its own). 11-20 mix moves / clock / both. From 21
 ## the clock is always running - moves AND clock on most levels, pure clock rushes on the
 ## rest - so the player can never just sit and study the board.
 static func goal_for(level: int) -> Goal:
+	if LevelPlan.has(level):
+		return LevelPlan.goal(level)
 	if level <= 10:
-		return {3: Goal.MOVES, 5: Goal.MOVES, 6: Goal.MOVES, 7: Goal.TIME, 8: Goal.MOVES,
+		return {5: Goal.MOVES, 6: Goal.MOVES, 7: Goal.MOVES, 8: Goal.MOVES,
 			9: Goal.MOVES, 10: Goal.TIME}.get(level, Goal.FREE)
 	if level <= 20:
 		const LEARN: Array[Goal] = [Goal.BOTH, Goal.MOVES, Goal.TIME, Goal.BOTH, Goal.MOVES,

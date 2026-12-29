@@ -31,3 +31,7 @@ tools/icon_src/
 
 # Personal Claude Code settings for this project
 .claude/settings.local.json
+
+# Cancelled 3D island renders and Python caches
+tools/islands/out/
+__pycache__/

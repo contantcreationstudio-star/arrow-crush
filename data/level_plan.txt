@@ -1,0 +1,47 @@
+{
+ "6": {
+  "kind": "balloons"
+ },
+ "7": {
+  "kind": "picture"
+ },
+ "8": {
+  "kind": "balloons"
+ },
+ "9": {
+  "kind": "moves"
+ },
+ "10": {
+  "kind": "clock"
+ },
+ "11": {
+  "kind": "crates"
+ },
+ "12": {
+  "kind": "targets"
+ },
+ "13": {
+  "kind": "picture"
+ },
+ "14": {
+  "kind": "balloons"
+ },
+ "15": {
+  "kind": "ice"
+ },
+ "16": {
+  "kind": "picture"
+ },
+ "17": {
+  "kind": "targets"
+ },
+ "18": {
+  "kind": "clock"
+ },
+ "19": {
+  "kind": "golden"
+ },
+ "20": {
+  "kind": "boss"
+ }
+}
