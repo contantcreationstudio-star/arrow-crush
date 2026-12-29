@@ -47,7 +47,7 @@ const QUIVER_MAX := 5
 const QUIVER_REFILL_SEC := 1800
 const QUIVER_FREE_UNTIL := 10
 ## Replace these with your real hosted pages before publishing.
-const GAME_VERSION := "1.1.0"
+const GAME_VERSION := "1.0.7"
 
 var unlocked_level := 1     # highest level the player may open (saved)
 var sound_on := true        # saved
