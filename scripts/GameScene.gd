@@ -1622,6 +1622,8 @@ func _record_result(won: bool) -> Dictionary:
 
 ## One line telling the player how the next level was tuned to them.
 func _adaptation_note(result: Dictionary) -> String:
+	if level >= GameData.MAX_LEVELS:
+		return "You finished every level!"
 	var next_tier: String = LevelGenerator.TIER_NAMES[LevelGenerator.tier_for_difficulty(result.next)]
 	if result.delta > 0.05:
 		return "You're on fire! Next: %s" % next_tier

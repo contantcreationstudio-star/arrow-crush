@@ -1,10 +1,10 @@
 extends Control
-## Level map: one card per world (25 worlds x 20 levels). Each card has a coloured
+## Level map: one card per world (35 worlds x 20 levels). Each card has a coloured
 ## header (world name, progress, Affinity props peeking over the edge) and a 5 x 4 grid
 ## of chunky level tiles: finished tiles in the world colour with their stars, the
 ## current level in gold (pulsing, with the mascot), locked ones grey with a padlock.
 ## Worlds more than one ahead stay folded ("Unlocks at level N") - something to look
-## forward to, and a light page even with 500 levels.
+## forward to, and a light page even with 700 levels.
 ## Top bar: back, quiver, total stars, streak, Options. Bottom: Daily + big PLAY.
 
 const GAME_SCENE := "res://scenes/GameScene.tscn"

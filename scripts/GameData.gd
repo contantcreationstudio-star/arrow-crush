@@ -2,7 +2,7 @@ extends Node
 ## Global autoload ("GameData"): progress, settings, local save and sound effects.
 
 const SAVE_PATH := "user://arrow_crush.cfg"
-const MAX_LEVELS := 500
+const MAX_LEVELS := 700
 const MIX_RATE := 22050
 const MAX_POWER := 5
 const DIFFICULTY_VERSION := 7  # bump when the difficulty curve changes
@@ -47,7 +47,7 @@ const QUIVER_MAX := 5
 const QUIVER_REFILL_SEC := 1800
 const QUIVER_FREE_UNTIL := 10
 ## Replace these with your real hosted pages before publishing.
-const GAME_VERSION := "1.0.6"
+const GAME_VERSION := "1.1.0"
 
 var unlocked_level := 1     # highest level the player may open (saved)
 var sound_on := true        # saved
@@ -230,9 +230,10 @@ func load_game() -> void:
 		return  # first launch
 	unlocked_level = clampi(int(cfg.get_value("progress", "unlocked_level", 1)), 1, MAX_LEVELS)
 	stars = cfg.get_value("progress", "stars", {})
-	# Players who had already beaten the old last level (100) go straight on to 101.
-	if int(stars.get(100, 0)) > 0:
-		unlocked_level = clampi(maxi(unlocked_level, 101), 1, MAX_LEVELS)
+	# Players who had already beaten an old last level (100, 500) go straight on to the next.
+	for last: int in [100, 500]:
+		if int(stars.get(last, 0)) > 0:
+			unlocked_level = clampi(maxi(unlocked_level, last + 1), 1, MAX_LEVELS)
 	power_charges = clampi(int(cfg.get_value("progress", "power_charges", 1)), 0, MAX_POWER)
 	coins = maxi(0, int(cfg.get_value("progress", "coins", START_COINS)))
 	var cv: Array = cfg.get_value("progress", "coin_videos", [-1, 0])

@@ -1,6 +1,6 @@
 class_name Worlds
 extends RefCounted
-## The 25 worlds of levels 1-500 (20 levels each), shared by the map, Home and music.
+## The 35 worlds of levels 1-700 (20 levels each), shared by the map, Home and music.
 ## Each world: name, card colours (top / bottom of the header gradient), accent (finished
 ## level tiles), deco family (Affinity props on the card) and a shade of the music.
 
@@ -32,6 +32,16 @@ const LIST: Array[Dictionary] = [
 	{"name": "Cupcake Town", "top": Color("#f9a8d4"), "bottom": Color("#db2777"), "accent": Color("#ec4899"), "deco": "candy"},
 	{"name": "Sunstone Valley", "top": Color("#fcd34d"), "bottom": Color("#d97706"), "accent": Color("#f59e0b"), "deco": "cactus"},
 	{"name": "Rainbow Summit", "top": Color("#f472b6"), "bottom": Color("#6d28d9"), "accent": Color("#8b5cf6"), "deco": "space"},
+	{"name": "Windmill Farm", "top": Color("#bef264"), "bottom": Color("#3f8f1f"), "accent": Color("#4d9a26"), "deco": "tree"},
+	{"name": "Pirate Cove", "top": Color("#67e8f9"), "bottom": Color("#155e9c"), "accent": Color("#0e7ab8"), "deco": "bubble"},
+	{"name": "Toy Town", "top": Color("#fca5a5"), "bottom": Color("#c81e4a"), "accent": Color("#e11d48"), "deco": "candy"},
+	{"name": "Frosty Fjord", "top": Color("#a5d8ff"), "bottom": Color("#3b6fd4"), "accent": Color("#3b82f6"), "deco": "bubble"},
+	{"name": "Robot City", "top": Color("#94b8ff"), "bottom": Color("#3f3cbb"), "accent": Color("#4f46e5"), "deco": "space"},
+	{"name": "Magic Castle", "top": Color("#f0abfc"), "bottom": Color("#9d2bc9"), "accent": Color("#b833d9"), "deco": "candy"},
+	{"name": "Dino Valley", "top": Color("#6ee7a0"), "bottom": Color("#0f7a4a"), "accent": Color("#12945a"), "deco": "tree"},
+	{"name": "Volcano Isle", "top": Color("#ff9a76"), "bottom": Color("#a8261a"), "accent": Color("#dc4a26"), "deco": "cactus"},
+	{"name": "Carnival Park", "top": Color("#ff9ecb"), "bottom": Color("#b5176e"), "accent": Color("#d42a83"), "deco": "candy"},
+	{"name": "Crown Galaxy", "top": Color("#fcd34d"), "bottom": Color("#7c2fd0"), "accent": Color("#8b3fe0"), "deco": "space"},
 ]
 
 

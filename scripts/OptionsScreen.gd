@@ -420,7 +420,7 @@ func _page_about() -> void:
 	_content.add_child(head)
 	_text_card("Plan your taps, crush same-colour arrows and set off huge chain reactions. Arrow Crush is a calm-but-crunchy puzzle that starts easy and grows into real brain-burners.")
 	_text_card("[b]What's inside[/b]\n"
-		+ "• 500 levels across 25 worlds, with wavy snake arrows and prism chains\n"
+		+ "• 700 picture levels across 35 worlds, with wavy snake arrows and prism chains\n"
 		+ "• Drill, Bomb, Laser and Rainbow special arrows\n"
 		+ "• A new Daily Challenge every day, with streak rewards\n"
 		+ "• Difficulty that adapts to how you play\n"
@@ -453,6 +453,9 @@ func _page_licenses() -> void:
 	_text_card("[b]Level pictures[/b]\nThe pictures the arrows draw were made from Fluent Emoji by "
 		+ "Microsoft (simplified to small blocks), used under the MIT License:\n\n"
 		+ _licence_file("res://data/fluent_emoji_license.txt"))
+	_text_card("[b]Level pictures 501-700[/b]\nDrawn for Arrow Crush, and partly made from Noto Emoji by "
+		+ "Google (simplified to small blocks), used under the Apache License 2.0 - the same licence "
+		+ "text as for the Luckiest Guy font above.")
 	_text_card("[b]Picture shapes[/b]\nOther board shapes are "
 		+ "silhouettes made from these icon sets:\n"
 		+ "• Material Design Icons (Pictogrammers) - Apache License 2.0\n"

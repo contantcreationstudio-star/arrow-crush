@@ -324,7 +324,7 @@ elif WHAT == "6":    # the same level, thin and bold, over a real slider
     arrow([(0, 0), (1.5, 0)], T, (-4.2, -5.5, 4.2), (0, 14, 0), .95, .11); arrow([(0, 0), (1.5, 0)], Y, (-1.4, -5.45, 4.2), (0, 0, 0), .95, .26); arrow([(0, 0), (1.5, 0)], R, (1.6, -5.35, 4.2), (0, -12, 0), .9, .5)
 elif WHAT == "7":    # worlds on their own little podiums
     stage("#3b1fb5", "#120a52", "#5ea2ff", "#ff5fb4", "#38c6ff")
-    titles("25 WORLDS", "500 LEVELS"); stand("home.png", 0, .82, (0, 0, 0), -.6)
+    titles("35 WORLDS", "700 LEVELS"); stand("home.png", 0, .82, (0, 0, 0), -.6)
     for n, x, y, z, s_, c in ((13, -3.0, TOP + .3, 3.4, 2.9, K), (25, 3.0, TOP + .3, 3.4, 3.0, P), (12, -4.0, -3.6, .8, 2.5, T), (4, 4.0, -3.6, .8, 2.5, O), (10, 4.0, .6, .2, 2.5, B), (2, -4.0, .6, .2, 2.5, R)):
         disc(x, y + .02, z, s_ * .42, .34, plastic(c)); hoop(x, y, z, s_ * .42, .045, GOLD)
         g = empty((x, y + s_ * .53, z), (0, 0, 0)); h = s_ / 2; face([(-h, -h * 1.1), (h, -h * 1.1), (h, h * 1.1), (-h, h * 1.1)], ROOT + "/icons/fx/world_%02d.png" % n, g, 0, s_, s_ * 1.1, True)
@@ -342,7 +342,9 @@ else:
     FLOOR = -4.6; TOP = -4.6 + .75
     stage("#4a17b0", "#1c0a5c", "#ff4fd8", "#4d7dff", "#ff7ad9", cx=5.0, w=9.6, top=4.55, ped=4.6, left=False)
     area((-8, 6, 13), (-5, 0, 0), 6, 1300, "#fff0dc"); area((-14, -3, 4), (-6, 0, 0), 5, 500, "#8f6bff"); spot((-9, 9, -1.7), (-3, -7, -1.7), 16, 24000, "#ff4fd8")
-    text("ARROW", 2.55, -5.0, 9.0, WHITE, 3.6); text("CRUSH", -.35, -5.0, 9.0, GOLD_TXT, 3.6); text("500 PICTURE PUZZLES", -2.8, -5.0, 9.2, WHITE, 1.3)
+    lw = 9.2; lh = lw * 0.4961   # the game's own title, exactly as the opening screen shows it (captures/logo.png)
+    g = empty((-5.0, 1.25, 2.4), (0, 0, 0)); face([(-lw / 2, -lh / 2), (lw / 2, -lh / 2), (lw / 2, lh / 2), (-lw / 2, lh / 2)], CAP + "/logo.png", g, 0, lw, lh, True)
+    text("700 PICTURE PUZZLES", -2.75, -5.0, 9.2, WHITE, 1.3)
     phone("map_2.png", (7.9, -.35, -1.2), (0, -14, -9), .52); phone("pizza_win.png", (2.2, -.35, -1.2), (0, 14, 9), .52); phone("owl_1.png", (5.05, .35, 1.0), (0, 0, 0), .585)
     voxel(225, (1.75, -2.5, 4.0), (0, 14, 0), 3.0, 2.2); voxel(18, (8.35, -2.75, 4.0), (0, -18, 0), 2.7, 2.2)
     star((9.5, 3.7, 1.6), .6, (0, -20, -16)); star((-9.5, 3.95, 1), .45, (0, 20, 14)); star((.35, 3.9, 1), .5, (0, 20, 14))

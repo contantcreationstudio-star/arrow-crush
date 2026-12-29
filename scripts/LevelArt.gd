@@ -1,10 +1,11 @@
 class_name LevelArt
 extends RefCounted
-## The picture every level is made of: 500 levels, 500 different pictures, none used twice.
+## The picture every level is made of: 700 levels, 700 different pictures, none used twice.
 ## The board has the picture's own shape; its arrows stay inside one part of it (ear, wheel,
 ## leaf...) and wear that part's colour, so the arrows themselves draw the picture. Nothing
 ## is ever drawn behind them. Data: tools/level_pictures/make_data.py -> data/level_art.txt
-## (pictures from Microsoft Fluent Emoji, MIT - licence in data/fluent_emoji_license.txt).
+## (1-500: pictures from Microsoft Fluent Emoji, MIT; 501-700: our own drawings and Google's
+## Noto Emoji, Apache 2.0 - licences in data/).
 
 const PATH := "res://data/level_art.txt"
 const TWEAKS := "res://data/level_tweaks.txt"

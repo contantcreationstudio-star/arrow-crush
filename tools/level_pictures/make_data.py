@@ -1,4 +1,4 @@
-"""Turns the 500 chosen pictures (final.json, in level order) into data/level_art.txt.
+"""Turns the 700 chosen pictures (final.json, in level order) into data/level_art.txt.
 
   python tools/level_pictures/make_data.py [folder with the pictures as <name>.png]
 
@@ -151,7 +151,9 @@ def main():
     for i, p in enumerate(json.load(open(os.path.join(HERE, "final.json")))):
         l = i + 1
         n = SMALL.get(l, {0: 19, 1: 20}.get(tier(l), 22) if p["cells"] >= 230 else 22)
-        if n != 22:
+        if "small" in p:    # levels 501+ (add_500_700.py) bring their smaller version along
+            p = {**p, **(p["small"] if n != 22 else {})}
+        elif n != 22:
             if not src:
                 out[str(l)] = old[str(l)]
                 continue
