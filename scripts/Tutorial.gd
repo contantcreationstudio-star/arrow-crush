@@ -17,7 +17,7 @@ signal finished
 
 const HAND_TEX := preload("res://icons/fx/tut_hand.png")  # made in Affinity (design/tut_hand_v2.af)
 const HAND_TIP := Vector2(136, 50)   # fingertip pad inside the texture, in texture pixels
-const HAND_SCALE := 0.3
+const HAND_SCALE := 0.23
 const LESSONS := 3    # dots in the bubble's progress row (level 1 only)
 const TITLE_FONT := preload("res://theme/fonts/LuckiestGuy-Regular.ttf")
 const FACES := {
@@ -39,7 +39,9 @@ var allow := ""
 var _game: Node
 var _maze: MazeBoard
 var _dim: Spotlight
-var _hand: Hand
+var _coach: TapCoach    # shows a tap on an arrow and what it does
+var _hand: Hand         # points at buttons
+var _live := Callable() # -> the spotlight for the current step, asked again every frame (the board may move)
 var _bubble: PanelContainer
 var _face: TextureRect
 var _title: Label
@@ -47,6 +49,7 @@ var _dots: HBoxContainer
 var _text: RichTextLabel
 var _ok: Button
 var _skipped := false
+var _tapped := false
 var _step := 0     # bumps every time a new bubble shows, so late timers know they're stale
 var _lesson := 0   # 1..LESSONS, for the progress dots
 var _mode := "level1"   # "level1" or the single lesson being shown ("bump", "hint", ...)
@@ -55,6 +58,9 @@ var _mode := "level1"   # "level1" or the single lesson being shown ("bump", "hi
 ## A cartoon glove that shows exactly where to tap: it slides in, presses (with a
 ## ripple at the fingertip), lifts, and repeats until the player does it.
 class Hand extends Node2D:
+	signal pressed               # the fingertip is down (TapCoach shows what happens then)
+
+	var _down := false           # the glove comes from above (target near the bottom edge)
 	var _sprite := Sprite2D.new()
 	var _ripple := -1.0          # 0..1 while a ripple is spreading, -1 = none
 	var _tween: Tween
@@ -74,9 +80,10 @@ class Hand extends Node2D:
 		position = target
 		var size := HAND_TEX.get_size() * HAND_SCALE
 		var from_above := target.y + size.y - HAND_TIP.y * HAND_SCALE > view.y - 8.0
+		_down = from_above
 		var sy := -1.0 if from_above else 1.0
 		var rest := Vector2(HAND_SCALE, HAND_SCALE * sy)
-		var pressed := rest * 0.86
+		var squeezed := rest * 0.86
 		var approach := Vector2(46.0, 60.0 * sy)
 		visible = true
 		_sprite.scale = rest
@@ -86,17 +93,23 @@ class Hand extends Node2D:
 		_tween.tween_property(_sprite, "position", Vector2.ZERO, 0.38) \
 			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		_tween.parallel().tween_property(_sprite, "modulate:a", 1.0, 0.22)
-		for i in 2:   # double press: reads as "tap here", not "drag"
-			_tween.tween_property(_sprite, "scale", pressed, 0.1).set_trans(Tween.TRANS_SINE)
-			_tween.parallel().tween_property(_sprite, "position", Vector2(3.0, 5.0 * sy), 0.1)
-			_tween.tween_callback(func() -> void: _ripple = 0.0)
-			_tween.tween_property(_sprite, "scale", rest, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-			_tween.parallel().tween_property(_sprite, "position", Vector2.ZERO, 0.16)
-			_tween.tween_interval(0.14)
-		_tween.tween_interval(0.45)
-		_tween.tween_property(_sprite, "modulate:a", 0.0, 0.22)
-		_tween.parallel().tween_property(_sprite, "position", approach * 0.6, 0.22)
-		_tween.tween_interval(0.25)
+		# One clear press, then time to watch what it does.
+		_tween.tween_property(_sprite, "scale", squeezed, 0.12).set_trans(Tween.TRANS_SINE)
+		_tween.parallel().tween_property(_sprite, "position", Vector2(3.0, 5.0 * sy), 0.12)
+		_tween.tween_callback(func() -> void:
+			_ripple = 0.0
+			pressed_now())
+		_tween.tween_property(_sprite, "scale", rest, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_tween.parallel().tween_property(_sprite, "position", approach * 0.7, 0.3)
+		_tween.parallel().tween_property(_sprite, "modulate:a", 0.35, 0.3)
+		_tween.tween_interval(1.0)
+		_tween.tween_property(_sprite, "modulate:a", 0.0, 0.15)
+
+	func pressed_now() -> void:
+		pressed.emit()
+
+	func reaches_down() -> bool:
+		return _down
 
 	func stop() -> void:
 		if _tween:
@@ -203,6 +216,8 @@ func _init(game: Node, maze: MazeBoard) -> void:
 	_hand = Hand.new()  # added after the bubble below, so it draws on top of it
 	_build_bubble()
 	add_child(_hand)
+	_coach = TapCoach.new(maze)
+	add_child(_coach)
 
 	var skip := Button.new()
 	skip.text = "Skip"
@@ -315,8 +330,8 @@ func _build_bubble() -> void:
 	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_text.custom_minimum_size = Vector2(400, 0)  # fixed width so the text wraps into lines
 	_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_text.add_theme_font_size_override("normal_font_size", 25)
-	_text.add_theme_font_size_override("bold_font_size", 25)
+	_text.add_theme_font_size_override("normal_font_size", 30)
+	_text.add_theme_font_size_override("bold_font_size", 30)
 	var bold := SystemFont.new()
 	bold.font_names = PackedStringArray(["Nunito", "Roboto", "Segoe UI", "Arial", "sans-serif"])
 	bold.font_weight = 900
@@ -372,19 +387,37 @@ func _lesson_head(n: int, title: String, face: String = "idle") -> void:
 		dot.custom_minimum_size = Vector2(22 if i == n - 1 else 10, 10)
 
 
-## Level 1: tap to launch, crush, balloons. Emits `finished` at the end (or when skipped).
+## Level 1: two guided taps, a look at the goal, and the player is on their own (GameScene
+## keeps pointing at the next arrow if they stop). Emits `finished` at the end or when skipped.
 func run() -> void:
 	_mode = "level1"
-	_lesson_head(1, "Tap to launch")
-	await _arrow_step(_arrow_at("free"), "[b]Tap[/b] the glowing arrow.\nIt flies out the way it [b]points[/b]!", "exit", false, "sweet")
+	_lesson_head(1, "Tap the arrow")
+	await _arrow_step(_arrow_at("free"), "[b]Tap it[/b] and it flies away!", "exit", false, "sweet")
 	if _skipped: return
-	_lesson_head(2, "Crush!")
-	await _arrow_step(_arrow_at("crush"), "[b]Same colour[/b] in the way?\nTap it and both [color=#7c3aed][b]CRUSH![/b][/color]", "first")  # the board shows its own CRUSH! art
+	_lesson_head(2, "Same colour = Crush!")
+	await _arrow_step(_arrow_at("crush"), "[b]Tap it[/b] to hit the [b]same colour[/b]!", "first")  # the board shows its own CRUSH! art
 	if _skipped: return
-	_lesson_head(3, "How to win", "wow")
-	await _info_step({"rect": _game.goal_row.get_global_rect()}, "This is how many arrows are left to [color=#7c3aed][b]CRUSH[/b][/color].\n[color=#059669][b]Bring it to 0 and you win![/b][/color]")
+	_lesson_head(3, "Your turn!", "wow")
+	await _goal_step("[b]Crush %d more[/b] to win!" % maxi(0, _game._crush_goal - _maze.crushed))
 	if _skipped: return
 	_end()
+
+
+## Lights up the goal for a moment; it goes away by itself or with a tap anywhere.
+func _goal_step(text: String) -> void:
+	_maze.tutorial_block = true
+	_show({"rect": _game.goal_row.get_global_rect()}, text, false, false)
+	_tapped = false
+	var left := 2.8
+	while left > 0.0 and not _skipped and not (_tapped and left < 2.2):
+		await get_tree().process_frame
+		left -= get_process_delta_time()
+	_hide_bubble()
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch and event.pressed or event is InputEventMouseButton and event.pressed:
+		_tapped = true
 
 
 ## One later lesson (see the header). `arrow` is the special arrow for "special".
@@ -487,7 +520,9 @@ func _skip() -> void:
 
 func _end() -> void:
 	_maze.tutorial_only = null
+	_maze.tutorial_zone = Callable()
 	_maze.tutorial_block = false
+	_coach.stop()
 	allow = ""
 	if _mode == "level1":
 		GameData.tutorial_done = true
@@ -508,21 +543,43 @@ func _arrow_step(arrow: ArrowPath, text: String, focus: String, power: bool = fa
 		return
 	_maze.tutorial_block = false
 	_maze.tutorial_only = arrow
-	var f := _focus(arrow, focus)
-	f["tap"] = _arrow_point(arrow)
-	_show(f, text, true, false)
+	# A tap anywhere in the lit box counts; one outside it makes the arrow and the glove insist.
+	_maze.tutorial_zone = func(at: Vector2) -> bool: return _dim.hole.grow(14.0).has_point(at)
+	if not _maze.tutorial_missed.is_connected(_on_missed):
+		_maze.tutorial_missed.connect(_on_missed)
+	_show(_focus(arrow, focus), text, false, false)
+	_live = _focus.bind(arrow, focus)
+	_coach.point(arrow)
 	if power:
 		await _maze.power_blast
 	else:
 		await _maze.moved
 	_maze.tutorial_only = null
+	_maze.tutorial_zone = Callable()
 	_maze.tutorial_block = true
 	_hide_bubble()
 	if praise != "":
 		_praise(praise)
-		await get_tree().create_timer(1.3).timeout
+		await get_tree().create_timer(1.0).timeout
 	else:
 		await get_tree().create_timer(0.9).timeout
+
+
+func _on_missed() -> void:
+	GameData.play_sfx("tap")
+	_coach.insist()
+
+
+func _process(_delta: float) -> void:
+	if not _live.is_valid():
+		return
+	var arrow: ArrowPath = _maze.tutorial_only
+	if arrow == null or not is_instance_valid(arrow) or arrow.busy:
+		return
+	var f: Dictionary = _live.call()
+	_dim.hole = (f.rect as Rect2).grow(10.0)
+	_dim.lane_a = f.lane_a
+	_dim.lane_b = f.lane_b
 
 
 ## Spotlight a HUD button; continue once GameScene reports it was used.
@@ -611,7 +668,7 @@ func _place_bubble(hole: Rect2, near_button: bool) -> void:
 		if _hand.visible:
 			y -= HAND_TEX.get_size().y * HAND_SCALE * 0.8  # the hand reaches down over the button
 	elif top_y + h + 8.0 <= hole.position.y:
-		y = top_y
+		y = hole.position.y - h - 22.0   # right above the thing it talks about
 	elif bottom_y >= hole.end.y + 8.0:
 		y = bottom_y
 	elif hole.get_center().y > view.y * 0.5:
@@ -642,6 +699,8 @@ func _point_at_ok_later(step: int) -> void:
 
 
 func _hide_bubble() -> void:
+	_live = Callable()
+	_coach.stop()
 	_hand.stop()
 	_bubble.visible = false
 	_dim.hole = Rect2()
@@ -651,13 +710,6 @@ func _hide_bubble() -> void:
 
 func _arrow_at(key: String) -> ArrowPath:
 	return _maze.occupancy.get(LevelGenerator.TUTORIAL_CELLS[key])
-
-
-## Screen point of the arrow's middle cell: always on the arrow, even for bent ones.
-func _arrow_point(arrow: ArrowPath) -> Vector2:
-	var xf := _maze.get_global_transform_with_canvas()
-	var c: Vector2i = arrow.cells[arrow.cells.size() / 2]
-	return xf * ((Vector2(c) + Vector2(0.5, 0.5)) * MazeBoard.CELL)
 
 
 ## Screen rectangle around all of an arrow's cells.

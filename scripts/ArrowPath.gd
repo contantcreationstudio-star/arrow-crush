@@ -133,6 +133,7 @@ var _fade_gradient := Gradient.new()
 var _time := 0.0
 var _move_tween: Tween
 var _color_tween: Tween
+var _run := Gradient.new()    # the body's colour from tail (deep) to head (bright)
 var _press := 0.0             # 0..1 finger-down dip (UI kit v2)
 var _press_tween: Tween
 var _red := 0.0               # 0..1 red rim flash after a bump
@@ -199,6 +200,11 @@ func setup(p_cells: Array[Vector2i], p_cell_size: float, cols: int, rows: int,
 		l.end_cap_mode = Line2D.LINE_CAP_ROUND
 		l.antialiased = true
 		add_child(l)
+	# Shading that melts from one tone into the next, across the tube ...
+	for l: Array in [[_line, _tube_tex()], [_low, _soft_tex()], [_hi, _soft_tex()], [_shine, _soft_tex()]]:
+		(l[0] as Line2D).texture = l[1]
+		(l[0] as Line2D).texture_mode = Line2D.LINE_TEXTURE_STRETCH
+	_line.gradient = _run  # ... and along it
 	_glint_phase = randf() * GLINT_PERIOD
 	set_process(true)
 	_fletch.draw.connect(_draw_fletching)
@@ -258,12 +264,12 @@ func _size_parts() -> void:
 	_shadow.default_color = Color(0, 0, 0, 0.45) if Look.is_dark() else Color(0.16, 0.08, 0.43, 0.22)
 	_shadow.position = Vector2(s * 0.035, s * 0.08)
 	# Bands shifted toward / away from the light, kept inside the body.
-	_low.width = _line.width * 0.55
-	_low.position = -LIGHT * s * 0.035 * k
-	_hi.width = _line.width * 0.42
-	_hi.position = LIGHT * s * 0.032 * k
-	_shine.width = _line.width * 0.26
-	_shine.position = LIGHT * s * 0.055 * k
+	_low.width = _line.width * 0.62
+	_low.position = -LIGHT * s * 0.075 * k
+	_hi.width = _line.width * 0.8
+	_hi.position = LIGHT * s * 0.035 * k
+	_shine.width = _line.width * 0.3
+	_shine.position = LIGHT * s * 0.085 * k
 	for l: Line2D in _body_lines():
 		_base_widths[l] = l.width
 	_fade_line.width = _line.width
@@ -286,6 +292,42 @@ func _size_parts() -> void:
 	_facets[1].polygon = PackedVector2Array([inner[0], inner[2], inner[3]])
 	_head_edge.points = PackedVector2Array([tip.lerp(barb_l, 0.12), tip.lerp(barb_l, 0.78)])
 	_head_edge.width = s * 0.04
+
+
+static var _tube: Texture2D
+static var _soft: Texture2D
+
+
+## Across the body: rich shadow at both edges, full colour in the middle.
+static func _tube_tex() -> Texture2D:
+	if _tube == null:
+		_tube = _across([0.0, 0.2, 0.5, 0.8, 1.0], [Color(0.7, 0.62, 0.78), Color(0.9, 0.87, 0.93), Color.WHITE,
+			Color(0.9, 0.87, 0.93), Color(0.7, 0.62, 0.78)])
+	return _tube
+
+
+## Across a band of light or shade: strongest in the middle, nothing at its edges.
+static func _soft_tex() -> Texture2D:
+	if _soft == null:
+		_soft = _across([0.0, 0.25, 0.5, 0.75, 1.0], [Color(1, 1, 1, 0), Color(1, 1, 1, 0.5), Color.WHITE,
+			Color(1, 1, 1, 0.5), Color(1, 1, 1, 0)])
+	return _soft
+
+
+static func _across(stops: Array, colors: Array) -> Texture2D:
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array(stops)
+	g.colors = PackedColorArray(colors)
+	var img := Image.create_empty(4, 32, false, Image.FORMAT_RGBA8)
+	for y in 32:
+		for x in 4:
+			img.set_pixel(x, y, g.sample((y + 0.5) / 32.0))
+	return ImageTexture.create_from_image(img)
+
+
+## The tail end of the body: the same colour, deeper and a touch richer.
+static func _deep(c: Color) -> Color:
+	return Color.from_hsv(c.h, minf(1.0, c.s * 1.12), c.v * 0.84, c.a)
 
 
 ## The player changed the mode or the thickness in Settings: wear it right away.
@@ -783,35 +825,20 @@ func _draw_glint(pts: PackedVector2Array) -> void:
 	for i in pts.size() - 1:
 		total += pts[i].distance_to(pts[i + 1])
 	var at := total * f
-	var half := cell_size * 0.22
-	var part := _sub_polyline(pts, at - half, at + half)
-	if part.size() < 2:
-		return
+	var half := cell_size * 0.34
 	var alpha := sin(PI * f) * 0.75
-	for i in part.size():
-		part[i] += LIGHT * cell_size * 0.032
-	_decor.draw_polyline(part, Color(1, 1, 1, alpha), _line.width * 0.4, true)
-
-
-## The piece of a polyline between distances `from_d` and `to_d` along it.
-func _sub_polyline(pts: PackedVector2Array, from_d: float, to_d: float) -> PackedVector2Array:
-	var out := PackedVector2Array()
-	var along := 0.0
-	for i in pts.size() - 1:
-		var a := pts[i]
-		var b := pts[i + 1]
-		var seg := a.distance_to(b)
-		if seg <= 0.0:
+	# Brightest in the middle, melting into the body at both ends.
+	var line := PackedVector2Array()
+	var glow := PackedColorArray()
+	var steps := 8
+	for i in steps + 1:
+		var d := at - half + 2.0 * half * i / steps
+		if d < 0.0 or d > total:
 			continue
-		var s0 := clampf(from_d - along, 0.0, seg)
-		var s1 := clampf(to_d - along, 0.0, seg)
-		if s1 > s0:
-			var p0 := a.lerp(b, s0 / seg)
-			if out.is_empty() or out[-1] != p0:
-				out.append(p0)
-			out.append(a.lerp(b, s1 / seg))
-		along += seg
-	return out
+		line.append(_point_at_fraction(pts, d / maxf(total, 0.001)) + LIGHT * cell_size * 0.032)
+		glow.append(Color(1, 1, 1, alpha * sin(PI * i / steps)))
+	if line.size() >= 2:
+		_decor.draw_polyline_colors(line, glow, _line.width * 0.4, true)
 
 
 ## Speed streak behind a fast-moving head: a tapering, fading line.
@@ -980,10 +1007,12 @@ func _apply_color(color: Color) -> void:
 	var face := color.lightened(0.12 * _press)
 	var rim := Look.rim(color).lerp(Color("#ef4444"), _red)
 	_line.default_color = face
+	_run.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	_run.colors = PackedColorArray([_deep(face), face, face.lightened(0.1)])
 	_outline.default_color = rim
-	_low.default_color = face.darkened(0.14)
-	_hi.default_color = face.lightened(0.22)
-	_shine.default_color = Color(1, 1, 1, 0.6)
+	_low.default_color = Color(_deep(face).darkened(0.25), 0.55)
+	_hi.default_color = Color(face.lightened(0.38), 0.5)
+	_shine.default_color = Color(1, 1, 1, 0.85)
 	_head.color = face
 	_head_rim.color = rim
 	_shade_head()
@@ -999,7 +1028,11 @@ func _shade_head() -> void:
 	for i in _facets.size():
 		var lit := _facet_normals[i].rotated(rot).dot(LIGHT)
 		var face := _color.lightened(0.12 * _press)
-		_facets[i].color = face.lightened(0.18 + 0.12 * lit) if lit > -0.2 else face.darkened(0.1 - 0.12 * lit)
+		var tone := face.lightened(0.18 + 0.12 * lit) if lit > -0.2 else face.darkened(0.1 - 0.12 * lit)
+		# Each face fades from a bright tip to a deeper back edge.
+		var tip := tone.lightened(0.16)
+		var back := _deep(tone)
+		_facets[i].vertex_colors = PackedColorArray([tip, back, tone] if i == 0 else [tip, tone, back])
 
 
 ## Body layers, bottom to top.

@@ -52,17 +52,18 @@ const BOTH_COLOR := Color("#7c3aed")
 const BONUS_COLOR := Color("#16a34a")
 ## One-time tips the first time each goal shows up.
 ## What just happened, in one short line (see _caption). Each is shown the first few times.
+## [icons shown (joined with a plus), title, what it did]
 const CAPTIONS := {
-	"drill": ["drill", "DRILL smashed everything in its path"],
-	"bomb": ["bomb", "BOMB blew up all arrows around it"],
-	"laser": ["laser", "LASER cleared its row and column"],
-	"rainbow": ["rainbow", "RAINBOW cleared one whole colour"],
-	"magnet": ["", "Same colour ahead: it slid in and CRUSHED!"],
-	"board_wipe": ["rainbow", "RAINBOW + RAINBOW = the whole board!"],
-	"color_storm": ["rainbow", "RAINBOW + special = one colour and a blast!"],
-	"mega_bomb": ["bomb", "BOMB + BOMB = a giant blast!"],
-	"big_cross": ["bomb", "BOMB + special = 3 rows and 3 columns!"],
-	"cross_blast": ["laser", "2 specials together = row and column blast!"],
+	"drill": [["drill"], "Drill!", "Smashed everything in its path"],
+	"bomb": [["bomb"], "Bomb!", "Blew up all the arrows around it"],
+	"laser": [["laser"], "Laser!", "Cleared its row and column"],
+	"rainbow": [["rainbow"], "Rainbow!", "Cleared one whole colour"],
+	"magnet": [["crush"], "Magnet!", "Same colour ahead: it slid in and crushed"],
+	"board_wipe": [["rainbow", "rainbow"], "Board Wipe!", "Two rainbows clear the whole board"],
+	"color_storm": [["rainbow"], "Colour Storm!", "Rainbow + special: one colour and a blast"],
+	"mega_bomb": [["bomb", "bomb"], "Mega Bomb!", "Two bombs make one giant blast"],
+	"big_cross": [["bomb"], "Big Cross!", "Bomb + special: 3 rows and 3 columns"],
+	"cross_blast": [["laser"], "Cross Blast!", "Two specials: a full row and column"],
 }
 const CAPTION_TIMES := 3        # how often each caption is shown before the player knows it
 const CrushDemo := preload("res://scripts/CrushDemo.gd")
@@ -170,6 +171,7 @@ var _armed := ""                 # booster waiting for an arrow tap ("" = none)
 var _booster_buttons := {}       # kind -> Button
 var _coin_continue: Button       # result popup: keep playing for coins
 var _tutorial: Tutorial = null
+var _coach: TapCoach = null       # the glove that shows a beginner the next tap
 var _is_tutorial_level := false
 var _daily := -1                 # UTC day of the daily challenge being played, -1 = normal level
 var has_clock := false           # this level is played against the clock
@@ -217,7 +219,7 @@ var _moves_start := 0            # moves this level started with (0 = no move li
 var _time_start := 0.0           # seconds on the clock at the start (0 = no clock)
 var _need_help := false          # struggling overall or stuck on this level (GameData.needs_help)
 var _shield := 0                 # bumps that cost no heart (stuck on a level 2+ times)
-var _captions: Array = []        # [icon kind, text] waiting for the caption pill (see _caption)
+var _captions: Array = []        # [icon kinds, title, text] waiting for the caption pill (see _caption)
 var _caption_up := false
 var _banner_tween: Tween          # the text banner on screen now
 var _nudges := 0                 # hint-button nudges shown this level (max 2)
@@ -558,6 +560,11 @@ func start_level(n: int) -> void:
 	_daily = GameData.daily_day
 	GameData.set_music_pitch(GameData.music_pitch_for(level, _daily >= 0))
 	_is_tutorial_level = _daily < 0 and level == 1 and not GameData.tutorial_done
+	maze.easy_taps = _is_tutorial_level
+	if _coach == null:
+		_coach = TapCoach.new(maze)
+		add_child(_coach)
+	_coach.stop()
 	var data: Dictionary
 	var saved := _read_resume()
 	var resuming := not _is_tutorial_level and int(saved.get("level", -1)) == level \
@@ -781,7 +788,7 @@ func _level_started() -> void:
 	_held_banners.clear()
 	_apply_picked_boosters()
 	if _is_tutorial_level:
-		_start_lesson("level1")
+		_start_lesson("level1", null, 0.7)
 		return
 	if _daily < 0 and level == GameData.unlocked_level:
 		if level == GameData.HINT_UNLOCK:
@@ -916,7 +923,7 @@ func _on_goal_piece(kind: String, pos: Vector2, delay: float, tex: Texture2D, co
 func _on_special_made(arrow: ArrowPath) -> void:
 	var kind: String = GameData.BOOSTERS[int(arrow.special) - 1]
 	if _daily >= 0 or _lesson_busy or GameData.seen_features.has("made_" + kind):
-		_caption("made_" + kind, kind, "%d arrows in ONE tap made this - tap it!" % maze.chain_size())
+		_caption("made_" + kind, [kind], _special_title(kind), "%d arrows in one tap made it. Now tap it!" % maze.chain_size())
 		return
 	await get_tree().create_timer(0.8).timeout
 	# The chain may have used the new arrow up already: then the next one made is shown.
@@ -928,18 +935,23 @@ func _on_special_made(arrow: ArrowPath) -> void:
 
 ## The board reports a special going off, a mega combo or a magnet pull.
 func _explain(kind: String) -> void:
-	_caption(kind, CAPTIONS[kind][0], CAPTIONS[kind][1])
+	_caption(kind, CAPTIONS[kind][0], CAPTIONS[kind][1], CAPTIONS[kind][2])
+
+
+## "Bomb Arrow!"
+func _special_title(kind: String) -> String:
+	return ArrowPath.SPECIAL_NAMES[GameData.BOOSTERS.find(kind) + 1].capitalize() + "!"
 
 
 ## A dark pill at the top of the board: [power icon] what just happened. One at a time,
 ## and each kind only CAPTION_TIMES times in the game's life.
-func _caption(key: String, icon_kind: String, text: String) -> void:
+func _caption(key: String, icons: Array, title: String, text: String) -> void:
 	key = "cap_" + key
 	var shown := int(GameData.seen_features.get(key, 0))
 	if not playing or shown >= CAPTION_TIMES or _captions.size() >= 2:
 		return
 	GameData.seen_features[key] = shown + 1
-	_captions.append([icon_kind, text])
+	_captions.append([icons, title, text])
 	if not _caption_up:
 		_next_caption()
 
@@ -950,53 +962,96 @@ func _next_caption() -> void:
 		return
 	_caption_up = true
 	var next: Array = _captions.pop_front()
+	# A white game card: the icon in a gold-ringed disc, a title, and one plain line.
 	var pill := PanelContainer.new()
 	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill.z_index = HUD_OVER_BOARD
-	var box := StyleBoxFlat.new()
-	box.bg_color = Color("#2e1065")
-	box.border_color = GameSkin.GOLD
-	box.set_border_width_all(4)
-	box.set_corner_radius_all(34)
-	box.set_content_margin_all(10)
-	box.content_margin_left = 20
-	box.content_margin_right = 24
-	box.anti_aliasing = true
+	var box := GameSkin.box(Color.WHITE, GameSkin.CARD_LIP, 34, 8)
+	box.shadow_color = Color(0.05, 0.0, 0.2, 0.35)
+	box.shadow_size = 18
+	box.content_margin_left = 14
+	box.content_margin_right = 30
+	box.content_margin_top = 10
+	box.content_margin_bottom = 16
 	pill.add_theme_stylebox_override("panel", box)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
+	row.add_theme_constant_override("separation", 8)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill.add_child(row)
-	if next[0] != "":
-		var icon := TextureRect.new()
-		icon.texture = DOCK_ICONS["drill"] if next[0] == "drill" else POWER_ICONS[next[0]]
-		icon.custom_minimum_size = Vector2(52, 52)
-		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(icon)
-	var label := Label.new()
-	label.text = next[1]
-	label.add_theme_font_override("font", banner.get_theme_font("font"))
-	label.add_theme_font_size_override("font_size", 25)
-	label.add_theme_color_override("font_color", Color.WHITE)
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(label)
+	var heavy := _heavy_font()
+	for i in next[0].size():
+		if i > 0:
+			var plus := Label.new()
+			plus.text = "+"
+			plus.add_theme_font_override("font", heavy)
+			plus.add_theme_font_size_override("font_size", 34)
+			plus.add_theme_color_override("font_color", GameSkin.VIOLET)
+			row.add_child(plus)
+		row.add_child(_caption_disc(next[0][i]))
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 4
+	row.add_child(gap)
+	var words := VBoxContainer.new()
+	words.add_theme_constant_override("separation", -4)
+	words.alignment = BoxContainer.ALIGNMENT_CENTER
+	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(words)
+	for i in 2:
+		var label := Label.new()
+		label.text = next[1 + i]
+		label.add_theme_font_override("font", heavy)
+		label.add_theme_font_size_override("font_size", 32 if i == 0 else 22)
+		label.add_theme_color_override("font_color", GameSkin.VIOLET if i == 0 else Color("#5b5878"))
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		words.add_child(label)
 	hud.add_child(pill)
 	pill.reset_size()
 	var space := board_space.get_global_rect()
 	pill.position = Vector2(space.get_center().x - pill.size.x / 2.0, space.position.y + 8.0)
 	pill.pivot_offset = pill.size / 2.0
-	pill.scale = Vector2.ONE * 0.6
+	pill.scale = Vector2.ONE * 0.85
 	pill.modulate.a = 0.0
+	var rest_y := pill.position.y
+	pill.position.y = rest_y - 40.0   # drops in from under the header
 	var t := pill.create_tween()
 	t.tween_property(pill, "modulate:a", 1.0, 0.12)
-	t.parallel().tween_property(pill, "scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.parallel().tween_property(pill, "position:y", rest_y, 0.32).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.parallel().tween_property(pill, "scale", Vector2.ONE, 0.32).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	t.tween_interval(2.2)
 	t.tween_property(pill, "modulate:a", 0.0, 0.25)
 	t.tween_callback(func() -> void:
 		pill.queue_free()
 		_next_caption())
+
+
+## The game's bold text font.
+func _heavy_font() -> SystemFont:
+	var heavy := SystemFont.new()
+	heavy.font_names = PackedStringArray(["Nunito", "Roboto", "Segoe UI", "Arial", "sans-serif"])
+	heavy.font_weight = 900
+	return heavy
+
+
+func _caption_disc(kind: String) -> Control:
+	var disc := PanelContainer.new()
+	disc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	disc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var ring := StyleBoxFlat.new()
+	ring.bg_color = Color("#fff7df")
+	ring.border_color = GameSkin.GOLD
+	ring.set_border_width_all(4)
+	ring.set_corner_radius_all(42)
+	ring.set_content_margin_all(10)
+	ring.anti_aliasing = true
+	disc.add_theme_stylebox_override("panel", ring)
+	var icon := TextureRect.new()
+	icon.texture = TapCoach.BURST if kind == "crush" else POWER_ICONS[kind]
+	icon.custom_minimum_size = Vector2(56, 56)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	disc.add_child(icon)
+	return disc
 
 
 # --- Continue where you left off --------------------------------------------------------------------
@@ -1252,6 +1307,7 @@ func _on_moved(removed: int) -> void:
 	taps += 1
 	streak += 1
 	_idle = 0.0
+	_coach.stop()
 	if removed >= 3:
 		mascot.react("wow")
 	elif removed >= 2:
@@ -2285,6 +2341,8 @@ func _tip_due() -> bool:
 ## rule or piece, a hard level, a daily, or a player who is stuck (a booster can help there).
 ## Otherwise the curtain's title and the header say it all and the level simply starts.
 func _card_needed(tier: int) -> bool:
+	if _is_tutorial_level:
+		return false  # straight to the board: the first thing a new player does is tap an arrow
 	return _daily >= 0 or level <= 5 or _new_piece != "" or _tip_due() \
 		or tier >= LevelGenerator.Tier.HARD or GameData.needs_help(level)
 
@@ -2584,12 +2642,12 @@ func _apply_picked_boosters() -> void:
 ## special arrow with a burst; the card says how many arrows in one tap make it.
 func _special_showcase(kind: String, arrow: ArrowPath) -> void:
 	maze.input_enabled = false
-	var font: Font = banner.get_theme_font("font")
+	var font := _heavy_font()
 	var layer := CanvasLayer.new()
 	layer.layer = 41
 	add_child(layer)
 	var dim := ColorRect.new()
-	dim.color = Color(0.05, 0.02, 0.18, 0.72)
+	dim.color = Color(0.07, 0.03, 0.2, 0.68)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(dim)
 	var center := CenterContainer.new()
@@ -2597,99 +2655,121 @@ func _special_showcase(kind: String, arrow: ArrowPath) -> void:
 	dim.add_child(center)
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(600, 0)
-	var box := GameSkin.box(Color("#eff6ff"), Color("#93c5fd"), 44, 12)
-	box.set_content_margin_all(34)
-	box.shadow_color = Color(0.05, 0.0, 0.2, 0.45)
-	box.shadow_size = 24
+	var box := GameSkin.box(Color.WHITE, GameSkin.CARD_LIP, 46, 12)
+	box.content_margin_left = 34
+	box.content_margin_right = 34
+	box.content_margin_top = 0
+	box.content_margin_bottom = 38
+	box.shadow_color = Color(0.05, 0.0, 0.2, 0.5)
+	box.shadow_size = 26
+	box.shadow_offset = Vector2(0, 10)
 	panel.add_theme_stylebox_override("panel", box)
 	center.add_child(panel)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 14)
 	panel.add_child(col)
-	var title := Label.new()
-	title.text = ArrowPath.SPECIAL_NAMES[GameData.BOOSTERS.find(kind) + 1]
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_override("font", font)
-	title.add_theme_font_size_override("font_size", 50)
-	title.add_theme_color_override("font_color", Color.WHITE)
-	title.add_theme_color_override("font_outline_color", Color("#1e3a8a"))
-	title.add_theme_constant_override("outline_size", 14)
-	col.add_child(title)
 
-	# The little film: n arrows -> one special arrow.
+	# The name in big candy letters, standing on the card's top edge like NEW POWER!.
+	var top := Control.new()
+	top.custom_minimum_size = Vector2(532, 52)
+	col.add_child(top)
+	var title := Label.new()
+	title.text = ArrowPath.SPECIAL_NAMES[GameData.BOOSTERS.find(kind) + 1] + "!"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_override("font", TitleLogo.FONT)
+	title.add_theme_font_size_override("font_size", 66)
+	title.add_theme_color_override("font_color", Color("#fde047"))
+	title.add_theme_color_override("font_outline_color", GameSkin.VIOLET_DARK)
+	title.add_theme_constant_override("outline_size", 22)
+	title.add_theme_color_override("font_shadow_color", Color(0.1, 0.02, 0.25, 0.45))
+	title.add_theme_constant_override("shadow_offset_x", 0)
+	title.add_theme_constant_override("shadow_offset_y", 7)
+	title.add_theme_constant_override("shadow_outline_size", 22)
+	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	title.offset_left = -60
+	title.offset_right = 60
+	title.offset_top = -44
+	top.add_child(title)
+
+	# The little film: n arrows, one tap -> the special.
 	var n: int = CHAIN_FOR[kind]
-	var stage := Control.new()
-	stage.custom_minimum_size = Vector2(530, 250)
+	var stage := Panel.new()
+	stage.clip_contents = true
+	stage.custom_minimum_size = Vector2(532, 260)
+	var floor_box := StyleBoxFlat.new()
+	floor_box.bg_color = Color("#f3efff")
+	floor_box.set_corner_radius_all(32)
+	floor_box.anti_aliasing = true
+	stage.add_theme_stylebox_override("panel", floor_box)
 	col.add_child(stage)
-	var tint := ArrowPath.BASE_COLORS[GameData.BOOSTERS.find(kind) % 6]
-	var gap := minf(92.0, 480.0 / n)
-	var start_x := 265.0 - gap * (n - 1) / 2.0
-	var pieces: Array[TextureRect] = []
-	for i in n:
-		var a := TextureRect.new()
-		a.texture = preload("res://icons/arrow_white.svg")
-		a.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		a.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		a.size = Vector2(84, 84)
-		a.pivot_offset = a.size / 2.0
-		a.position = Vector2(start_x + gap * i - 42.0, 30.0)
-		a.modulate = tint
-		stage.add_child(a)
-		pieces.append(a)
+	var mid := Vector2(266, 130)
 	var burst := TextureRect.new()
 	burst.texture = POWER_SUNBURST
 	burst.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	burst.size = Vector2(250, 250)
+	burst.size = Vector2(400, 400)
 	burst.pivot_offset = burst.size / 2.0
-	burst.position = Vector2(265.0 - 125.0, 110.0 - 125.0 + 30.0)
+	burst.position = mid - burst.size / 2.0
+	burst.modulate = Color("#fbbf24", 0.0)
 	stage.add_child(burst)
+	# Real game arrows, all of one colour, lined up the way a chain is.
+	var step := minf(116.0, 480.0 / n)
+	var start_x := mid.x - step * (n - 1) / 2.0
+	var pieces: Array[Node2D] = []
+	for i in n:
+		var holder := Node2D.new()
+		stage.add_child(holder)
+		var a := ArrowPath.new()
+		holder.add_child(a)
+		var cells: Array[Vector2i] = [Vector2i(0, 0), Vector2i(1, 0)]
+		var cell := step * 0.52
+		a.setup(cells, cell, 2, 1, arrow.color_index)
+		a.position = -Vector2(cell, cell * 0.5)
+		pieces.append(holder)
 	var result := TextureRect.new()
 	result.texture = POWER_ICONS[kind]
 	result.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	result.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	result.size = Vector2(150, 150)
+	result.size = Vector2(190, 190)
 	result.pivot_offset = result.size / 2.0
-	result.position = Vector2(265.0 - 75.0, 140.0 - 75.0)
+	result.position = mid - result.size / 2.0
 	stage.add_child(result)
 	var spin := burst.create_tween().set_loops()
-	spin.tween_property(burst, "rotation", TAU, 6.0).from(0.0)
+	spin.tween_property(burst, "rotation", TAU, 14.0).from(0.0)
 	var film := stage.create_tween().set_loops()
 	film.tween_callback(func() -> void:
 		for i in n:
-			pieces[i].position = Vector2(start_x + gap * i - 42.0, 30.0)
+			pieces[i].position = Vector2(start_x + step * i, mid.y)
 			pieces[i].modulate.a = 0.0
 			pieces[i].scale = Vector2.ONE * 0.4
-		burst.modulate.a = 0.0
 		result.scale = Vector2.ZERO)
 	for i in n:   # light up one by one
-		film.tween_property(pieces[i], "modulate:a", 1.0, 0.1)
-		film.parallel().tween_property(pieces[i], "scale", Vector2.ONE * 1.15, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		film.tween_property(pieces[i], "modulate:a", 1.0, 0.08)
+		film.parallel().tween_property(pieces[i], "scale", Vector2.ONE, 0.13).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		film.tween_callback(GameData.play_sfx.bind("pop", 1.0 + i * 0.08))
-	film.tween_interval(0.6)
-	for i in n:   # rush together (the first step starts after the pause, the rest join it)
-		var step := film.tween_property(pieces[i], "position", Vector2(265.0 - 42.0, 100.0), 0.3) if i == 0 			else film.parallel().tween_property(pieces[i], "position", Vector2(265.0 - 42.0, 100.0), 0.3)
-		step.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
-		film.parallel().tween_property(pieces[i], "modulate:a", 0.0, 0.3)
+	film.tween_interval(0.5)
+	for i in n:   # rush together (the first one starts after the pause, the rest join it)
+		var rush := film.tween_property(pieces[i], "position", mid, 0.3) if i == 0 \
+			else film.parallel().tween_property(pieces[i], "position", mid, 0.3)
+		rush.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+		film.parallel().tween_property(pieces[i], "modulate:a", 0.0, 0.3).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_EXPO)
 	film.tween_callback(GameData.play_sfx.bind("charge"))
-	film.tween_property(burst, "modulate:a", 0.9, 0.12)
-	film.parallel().tween_property(result, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
-	film.tween_interval(1.3)
+	film.tween_property(burst, "modulate:a", 0.75, 0.12)
+	film.parallel().tween_property(result, "scale", Vector2.ONE, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	film.tween_interval(2.4)   # the special stays up most of the time
 	film.tween_property(result, "scale", Vector2.ZERO, 0.2)
 	film.parallel().tween_property(burst, "modulate:a", 0.0, 0.2)
-	film.tween_interval(0.3)
+	film.tween_interval(0.1)
 
-	var how := RichTextLabel.new()
-	how.bbcode_enabled = true
-	how.fit_content = true
-	how.scroll_active = false
-	how.custom_minimum_size = Vector2(530, 0)
-	how.add_theme_font_size_override("normal_font_size", 28)
-	how.add_theme_font_size_override("bold_font_size", 28)
-	how.add_theme_font_override("bold_font", font)
-	how.add_theme_color_override("default_color", Color("#1e3a8a"))
-	how.text = "[center]Clear [b]%d arrows[/b] in ONE tap to make it.\n%s![/center]" % [n, GameData.BOOSTER_INFO[kind]]
-	col.add_child(how)
-	var ok := _popup_button(col, "GOT IT!", "", Color("#22c55e"), Color("#15803d"), Color.WHITE, font, 96.0)
+	for line: Array in [["%d arrows in one tap!" % n, 38, GameSkin.VIOLET_DARK], [GameData.BOOSTER_INFO[kind], 27, Color("#6b6a8a")]]:
+		var l := Label.new()
+		l.text = line[0]
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.add_theme_font_override("font", font)
+		l.add_theme_font_size_override("font_size", line[1])
+		l.add_theme_color_override("font_color", line[2])
+		col.add_child(l)
+	var ok := _popup_button(col, "Got it!", "", Color("#22c55e"), Color("#15803d"), Color.WHITE, font, 96.0)
 	var arrow_id := arrow.get_instance_id()  # the arrow itself may be gone by the time OK is tapped
 	ok.pressed.connect(func() -> void:
 		GameData.play_sfx("tap")
@@ -2698,7 +2778,7 @@ func _special_showcase(kind: String, arrow: ArrowPath) -> void:
 		var made := instance_from_id(arrow_id) as ArrowPath
 		if playing and made and maze.arrows.has(made):
 			maze.show_hint(made)  # and here it is, on the board
-			_caption("find_" + kind, kind, "Here it is - tap it!"))
+			_caption("find_" + kind, [kind], _special_title(kind), "Here it is. Tap it!"))
 	panel.resized.connect(func() -> void: panel.pivot_offset = panel.size / 2.0)
 	panel.scale = Vector2.ONE * 0.8
 	create_tween().tween_property(panel, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -3255,11 +3335,13 @@ func _process(delta: float) -> void:
 	if playing and maze.input_enabled and _daily < 0 and level <= 2 and not _lesson_busy \
 			and not _briefing and not _paused_card and not _away:
 		_idle += delta
-		if _idle > 6.0:
+		if _idle > (2.5 if _is_tutorial_level else 5.0) and _coach.arrow == null and maze.is_settled():
 			_idle = 0.0
-			var next := maze.hint_arrow()
-			if next:
-				maze.show_hint(next)
+			_coach.point(_beginner_arrow())
+	elif _coach.arrow != null:
+		_coach.stop()
+	if level <= 2 and _daily < 0:
+		pass  # the glove is all the help the first two levels need
 	# Hint lesson: a player on an early level who hasn't tapped for a while is stuck.
 	elif playing and maze.input_enabled and not _lesson_busy and level >= 3 and level <= 8 \
 			and not _paused_card and not _away:
@@ -3289,6 +3371,17 @@ func _process(delta: float) -> void:
 			GameData.play_sfx("tap")  # tick-tock in the last 10 seconds
 	if time_left <= 0.0:
 		_time_up()
+
+
+## The arrow the glove points at: on level 1 a same-colour crush the player can see right away
+## (the lesson they just had), otherwise the usual hint.
+func _beginner_arrow() -> ArrowPath:
+	if _is_tutorial_level:
+		for a in maze.arrows:
+			var gap := a.blocked_gap(maze.occupancy)
+			if gap >= 0 and maze.occupancy[a.lane_cells()[gap]].color_index == a.color_index:
+				return a
+	return maze.hint_arrow()
 
 
 func _update_clock() -> void:

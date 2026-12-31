@@ -46,6 +46,7 @@ signal power_blast(smashed: int)      # the ⚡ booster was used
 signal combo_text(text: String, color: Color, at: Vector2)  # board-local position
 signal cleared
 signal explained(kind: String)          # a special fired, two specials met or the magnet pulled (see GameScene.CAPTIONS)
+signal tutorial_missed                # a tap next to the arrow the tutorial points at
 signal zoomed                         # the player zoomed in (for the tip)
 signal goals_changed                  # a balloon popped or a target was hit (or undone)
 signal special_made(arrow: ArrowPath)  # a 3+ chain turned an arrow into a special arrow
@@ -97,7 +98,11 @@ const DOT_RADIUS := CELL * 0.055
 const MAX_ZOOM := 3.0
 const MIN_ZOOM := 0.7        # players may also zoom OUT a little below the fitted view
 const INTRO_ZOOM := 1.35     # a level opens a little close-up, then glides out to the whole board
-const TAP_SLOP := 14.0         # px a finger may move and still count as a tap
+# px a finger may move and still count as a tap: zoomed in, a drag pans the board. With the whole
+# board in view there is nothing to pan, and beginners press long, wobble or push the arrow.
+const TAP_SLOP := 14.0
+const TAP_SLOP_FIT := 40.0
+const MAX_CELL_PX := 64.0      # largest cell on screen with the whole board in view
 # Unsure taps: when the finger lands between two arrows (neither is clearly closer),
 # nothing launches - a wrong arrow would cost a heart. Small boards zoom in instead.
 const FIT_MARGIN := 0.06       # share of the board width kept free on each side when fitted
@@ -133,6 +138,8 @@ var power_armed: bool:                # any booster armed; true arms the origina
 		armed = ArrowPath.Special.DRILL if on else ArrowPath.Special.NONE
 var tutorial_block := false           # tutorial: ignore every arrow tap
 var tutorial_only: ArrowPath = null   # tutorial: only this arrow may be tapped
+var tutorial_zone := Callable()       # tutorial: (screen point) -> bool, a tap here counts for tutorial_only
+var easy_taps := false                # first level: pushing an arrow launches it, just like tapping it
 var occupancy := {}                   # Vector2i -> ArrowPath (arrows still in the maze)
 var arrows: Array[ArrowPath] = []     # arrows still in the maze
 var history: Array[Dictionary] = []   # one entry per tap, newest last (for Undo)
@@ -455,7 +462,8 @@ func fit_to(rect: Rect2) -> void:
 	# screen edges (pinch-zoom still goes all the way in).
 	var pad := clampf(rect.size.x * FIT_MARGIN, 24.0, 80.0)
 	var room := (rect.size - Vector2(pad, pad) * 2.0).max(rect.size * 0.5)
-	var k := minf(room.x / board.x, room.y / board.y)
+	# A small board (level 1) keeps its arrows about as big as on the levels after it.
+	var k := minf(minf(room.x / board.x, room.y / board.y), MAX_CELL_PX / CELL)
 	_base_scale = Vector2(k, k)
 	_clamp_pan()
 	_apply_transform()
@@ -1093,7 +1101,7 @@ func _on_touch(e: InputEventScreenTouch) -> void:
 		_press_at(Vector2.INF)
 		_touches.erase(e.index)
 		if _tap_valid and _touches.is_empty():
-			_tap(p)
+			_tap(_tap_start)
 		_tap_valid = false
 		_pinch_dist = 0.0
 		get_viewport().set_input_as_handled()
@@ -1121,7 +1129,9 @@ func _on_drag(e: InputEventScreenDrag) -> void:
 
 
 func _single_drag(p: Vector2, relative: Vector2) -> void:
-	if _tap_valid and p.distance_to(_tap_start) > TAP_SLOP:
+	if easy_taps and user_zoom <= 1.001:
+		return  # still a tap, wherever the finger goes
+	if _tap_valid and p.distance_to(_tap_start) > (TAP_SLOP if user_zoom > 1.001 else TAP_SLOP_FIT):
 		_tap_valid = false
 		_press_at(Vector2.INF)  # it became a pan: let the arrow spring back
 	if not _tap_valid:
@@ -1150,7 +1160,7 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 				_press_at(Vector2.INF)
 				_mouse_down = false
 				if _tap_valid:
-					_tap(p)
+					_tap(_tap_start)
 				_tap_valid = false
 		_:
 			return
@@ -1185,6 +1195,13 @@ func _press_at(p: Vector2) -> void:
 ## A finished tap at `p` (parent coordinates): launch the nearest arrow, or
 ## double-tap on empty space to zoom back out.
 func _tap(p: Vector2) -> void:
+	if tutorial_only != null and is_instance_valid(tutorial_only) and tutorial_zone.is_valid():
+		var parent := get_parent() as CanvasItem
+		if tutorial_zone.call(parent.get_global_transform_with_canvas() * p if parent else p):
+			_on_arrow_tapped(tutorial_only)
+		else:
+			tutorial_missed.emit()
+		return
 	var local := (p - position) / scale.x
 	var best: ArrowPath = null
 	var best_dist := INF
